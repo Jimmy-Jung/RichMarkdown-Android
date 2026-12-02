@@ -17,11 +17,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.jimmyjung.richmarkdown.RichMarkdownBlockInfo
 import io.github.jimmyjung.richmarkdown.core.CodeFence
 import io.github.jimmyjung.richmarkdown.core.ParsedBlock
 import io.github.jimmyjung.richmarkdown.core.ParsedDocument
@@ -41,15 +43,22 @@ private val LIST_MARKER_SPACING = 8.dp
 /** 깊이별 비순서 마커. 0단계 `•`는 iOS와 같고 하위 단계는 Android 관례(◦ ▪)를 따른다. */
 private val BULLETS = listOf("•", "◦", "▪")
 
+/** `RichMarkdown(presentingBlocks = …)`의 블록 감싸기. */
+internal typealias BlockPresentation = @Composable (info: RichMarkdownBlockInfo, block: @Composable () -> Unit) -> Unit
+
 /**
  * 최상위 블록 열. 블록마다 원문 시작 위치를 key로 써서, 앞쪽 블록 수가 바뀌어 인덱스가 밀려도
  * remember 상태(하이라이트 색·다이어그램)가 다른 블록으로 옮겨 가지 않는다. 중첩 열은 [BlockColumn]을 쓴다.
+ *
+ * @param source [document]를 만든 parse identity의 markdown. [presentation]에 넘길 원문 조각을 자른다.
  */
 @Composable
 internal fun DocumentBlocks(
     document: ParsedDocument,
+    source: String,
     ctx: RenderContext,
     tail: StreamingTailContext?,
+    presentation: BlockPresentation?,
     modifier: Modifier = Modifier,
 ) {
     val blocks = document.blocks
@@ -58,7 +67,16 @@ internal fun DocumentBlocks(
             val range = document.blockSourceRanges.getOrNull(index)
             // 범위를 모르는 블록은 음수 key를 써서 원문 위치 key와 겹치지 않게 한다.
             key(range?.start ?: (-1 - index)) {
-                BlockView(block, ctx, tail.takeIf { index == blocks.lastIndex }, listDepth = 0)
+                val isLast = index == blocks.lastIndex
+                val blockTail = tail.takeIf { isLast }
+                if (presentation == null) {
+                    BlockView(block, ctx, blockTail, listDepth = 0)
+                } else {
+                    val info = remember(index, isLast, range, block, source) {
+                        RichMarkdownBlockInfo.of(index, isLast, range, source, block)
+                    }
+                    presentation(info) { BlockView(block, ctx, blockTail, listDepth = 0) }
+                }
             }
         }
     }

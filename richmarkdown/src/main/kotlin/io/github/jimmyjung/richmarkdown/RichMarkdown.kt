@@ -39,6 +39,8 @@ import kotlinx.coroutines.withContext
  *
  * @param isDarkTheme 테마 색 `RichMarkdownColor.resolve(isDark)`의 기준. 기본은 시스템 다크 모드.
  * @param onOpenLink null이면 `LocalUriHandler`가 링크를 연다. `https`·`http`·`mailto`만 링크가 된다.
+ * @param presentingBlocks 최상위 블록마다 호출해 블록 주변에 소비 앱의 컨트롤·레이아웃을 더한다(iOS `presentingBlocks`).
+ *   다시 파싱하지 않고 [RichMarkdownBlockInfo]로 블록 종류·원문을 알려 준다. `block`을 호출해야 블록이 그려진다.
  */
 @Composable
 fun RichMarkdown(
@@ -50,6 +52,7 @@ fun RichMarkdown(
     codeBlocks: RichMarkdownCodeBlockOptions = RichMarkdownCodeBlockOptions.None,
     isDarkTheme: Boolean = isSystemInDarkTheme(),
     onOpenLink: ((Uri) -> Unit)? = null,
+    presentingBlocks: (@Composable (info: RichMarkdownBlockInfo, block: @Composable () -> Unit) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     // 멱등·아무 스레드 (계약 §1). 첫 프레임을 폰트 로드(~9ms)로 막지 않도록 Default에서 한 번 부른다.
@@ -100,7 +103,7 @@ fun RichMarkdown(
                 RenderContext(styles, images, codeBlocks, fontSizePx, colorArgb, onOpenLink)
             }
             val tail = remember(streaming, dollarMath) { streaming?.let { StreamingTailContext(it, dollarMath.toCore()) } }
-            DocumentBlocks(document, ctx, tail, Modifier.fillMaxWidth())
+            DocumentBlocks(document, identity.markdown, ctx, tail, presentingBlocks, Modifier.fillMaxWidth())
         } else {
             // Request가 입력을 제한해 보관하므로 raw markdown을 UI에 직접 전달하지 않는다.
             BasicText(request.markdown, Modifier.fillMaxWidth(), style = styles.body)
