@@ -5,7 +5,15 @@ semver다. `0.x`에서는 minor 버전에서도 공개 API가 바뀔 수 있다.
 
 ## [Unreleased]
 
-### Added
+### Not yet
+
+- Maven Central 실제 발행(사용자 승인), commonmark-java upstream PR(D3a ③).
+
+## [0.4.1] - 2026-12-02
+
+블록 표시 확장 릴리스다. 소비 앱이 최상위 블록마다 조작 UI를 덧붙일 수 있게 하고, 받는 중인 코드 블록과 문단 중간 표시 수식의 표시를 iOS 0.10.1과 맞췄다.
+
+### 추가
 
 - `RichMarkdown(presentingBlocks = …)`: 최상위 블록마다 `RichMarkdownBlockInfo`(index·isLast·UTF-16 원문 범위·종류·펜스 상태·
   `source`·`codeSource`)와 블록 컴포저블을 넘겨, 소비 앱이 다시 파싱하지 않고 블록 주변에 컨트롤을 더한다 (iOS `presentingBlocks`).
@@ -13,7 +21,7 @@ semver다. `0.x`에서는 minor 버전에서도 공개 API가 바뀔 수 있다.
 - `RichMarkdownCodeBlockOptions(showsDiagramControls = true)`: Compose 다이어그램 블록 헤더에 원문 복사와 코드·미리 보기 전환 버튼을
   둔다. 기본은 미리 보기이고, 받는 중인 코드 블록에는 표시하지 않는다. View 렌더러는 이 값을 쓰지 않는다 (iOS SwiftUI 전용과 같다).
 
-### Changed
+### 변경
 
 - 스트리밍으로 받는 중인 코드 블록(열린 펜스 + 스트리밍 tail)은 Compose·View 모두 다이어그램·하이라이트 없이 원문으로 그리고,
   펜스가 닫히거나 스트림이 끝나면 바꾼다. 정적 문서의 닫히지 않은 펜스는 지금처럼 다이어그램·하이라이트를 쓴다.
@@ -22,20 +30,15 @@ semver다. `0.x`에서는 minor 버전에서도 공개 API가 바뀔 수 있다.
   이전처럼 원문 텍스트와 `nonParagraphDisplayDelimiter` 진단으로 남기지 않는다. opt-in `$$...$$`는 지금처럼 문단 전체를 감쌀 때만 블록이다 (iOS와 같다).
 - Compose 최상위 블록이 원문 시작 위치를 key로 써서, 인덱스가 밀려도 블록 상태가 다른 블록으로 옮겨 가지 않는다.
 - 수식이 없는 문서는 Markdown을 한 번만 파싱한다.
-
 - 20 Hz 스트리밍 경로의 재구성을 줄였다. 스트리밍 append는 parse 게시 전에 fallback만 바꾼 상태를 내보내지 않고,
   `RichMarkdown`은 렌더 문맥을 입력별로 remember해 문서가 그대로인 재구성에서 블록 열을 건너뛰며,
   parse 게시 전에 이전 문서와 같은 블록은 이전 인스턴스로 바꿔 끼운다.
 - SSE 데모 부하를 빌드 속도와 무관한 절대 일정으로 바꾸고, 트레이스 구간이 스트림 종료 렌더링까지 포함하며,
   벤치마크 요약에 반복별 프레임 백분위를 넣는다.
 
-### Fixed
+### 수정
 
 - 코드 블록 원문이 바뀌는 동안 이전 하이라이트 색을 유지하고, 취소를 무시한 하이라이터의 늦은 결과가 새 원문의 색을 덮지 않는다.
-
-### Not yet
-
-- Maven Central 실제 발행(사용자 승인), commonmark-java upstream PR(D3a ③).
 
 ## [0.4.0] - 2026-10-14
 
@@ -180,7 +183,9 @@ semver다. `0.x`에서는 minor 버전에서도 공개 API가 바뀔 수 있다.
   parse 전에는 4 KiB 원문과 1–1024 px 폰트만 검사하고, parse 후 실제 layout 크기로
   각 변 8192 px·4,194,304 pixel을 raster·벡터 공통 경계에서 제한한다.
 
-[Unreleased]: https://github.com/Jimmy-Jung/RichMarkdown-Android/compare/0.3.0...HEAD
+[Unreleased]: https://github.com/Jimmy-Jung/RichMarkdown-Android/compare/0.4.1...HEAD
+[0.4.1]: https://github.com/Jimmy-Jung/RichMarkdown-Android/releases/tag/0.4.1
+[0.4.0]: https://github.com/Jimmy-Jung/RichMarkdown-Android/releases/tag/0.4.0
 [0.3.0]: https://github.com/Jimmy-Jung/RichMarkdown-Android/releases/tag/0.3.0
 [0.2.0]: https://github.com/Jimmy-Jung/RichMarkdown-Android/releases/tag/0.2.0
 [0.1.0]: https://github.com/Jimmy-Jung/RichMarkdown-Android/releases/tag/0.1.0
