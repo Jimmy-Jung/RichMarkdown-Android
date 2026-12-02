@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.jimmyjung.richmarkdown.core.CodeFence
 import io.github.jimmyjung.richmarkdown.core.ParsedBlock
 
 /** iOS `VStack(alignment: .leading, spacing: 12)` — 최상위 블록 간격. */
@@ -67,7 +68,9 @@ internal fun BlockView(block: ParsedBlock, ctx: RenderContext, tail: StreamingTa
             tail,
             modifier = Modifier.semantics { heading() },
         )
-        is ParsedBlock.CodeBlock -> CodeBlockView(block.language, block.code, ctx)
+        // 스트리밍 tail에 걸린 열린 펜스는 아직 받는 중이다. 미완성 원문으로 다이어그램·하이라이트를 돌리지 않는다.
+        is ParsedBlock.CodeBlock ->
+            CodeBlockView(block.language, block.code, ctx, isReceiving = block.fence == CodeFence.Open && tail != null)
         is ParsedBlock.BlockMath -> BlockMathView(block.segment, ctx)
         is ParsedBlock.BlockQuote -> BlockQuoteView(block.children, ctx, tail, listDepth)
         is ParsedBlock.UnorderedList ->

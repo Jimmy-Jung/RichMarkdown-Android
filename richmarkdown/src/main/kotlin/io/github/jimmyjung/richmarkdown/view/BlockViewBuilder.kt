@@ -41,6 +41,7 @@ import io.github.jimmyjung.richmarkdown.RenderedMath
 import io.github.jimmyjung.richmarkdown.RichMarkdownCodeBlockOptions
 import io.github.jimmyjung.richmarkdown.RichMarkdownStreamingOptions
 import io.github.jimmyjung.richmarkdown.RichMarkdownTheme
+import io.github.jimmyjung.richmarkdown.core.CodeFence
 import io.github.jimmyjung.richmarkdown.core.DollarMathOptions
 import io.github.jimmyjung.richmarkdown.core.InlineRun
 import io.github.jimmyjung.richmarkdown.core.MathSegment
@@ -84,8 +85,15 @@ internal class BlockMathView(context: Context) : View(context) {
     }
 }
 
-/** 코드 블록 in-place 갱신용 부품. 다이어그램으로 대체된 블록은 tag가 없다. */
-private class CodeBlockParts(val body: ChipTextView, val copy: CopyButton)
+/**
+ * 코드 블록 in-place 갱신용 부품. 다이어그램으로 대체된 블록은 tag가 없다.
+ * [isReceiving]이 다른 블록으로는 갱신하지 않는다 — 받는 중이 끝나면 다이어그램·하이라이트로 다시 만든다.
+ */
+private class CodeBlockParts(val body: ChipTextView, val copy: CopyButton, val isReceiving: Boolean)
+
+/** 스트리밍 tail 옵션이 내려온 열린 펜스는 아직 받는 중인 코드다 (Compose `BlockView`와 같은 규칙). */
+private fun isReceiving(block: ParsedBlock.CodeBlock, tail: RichMarkdownStreamingOptions?): Boolean =
+    block.fence == CodeFence.Open && tail != null
 
 /** 표 in-place 갱신용 부품. */
 private class TableParts(val cells: List<List<ChipTextView>>)
@@ -140,7 +148,7 @@ internal class BlockViewBuilder(
                 }
             }
 
-            is ParsedBlock.CodeBlock -> codeBlockView(block.language, block.code)
+            is ParsedBlock.CodeBlock -> codeBlockView(block.language, block.code, isReceiving(block, tail))
             is ParsedBlock.BlockMath -> blockMathView(block.segment)
             is ParsedBlock.BlockQuote -> blockQuoteView(block.children, images, tail)
             is ParsedBlock.UnorderedList -> listView(block.items, images, tail, monospacedDigits = false) { "•" }
@@ -179,7 +187,7 @@ internal class BlockViewBuilder(
             } ?: false
 
         previous is ParsedBlock.CodeBlock && block is ParsedBlock.CodeBlock && previous.language == block.language ->
-            updateCodeBlock(view, block.language, block.code)
+            updateCodeBlock(view, block.language, block.code, isReceiving(block, tail))
 
         previous is ParsedBlock.Table && block is ParsedBlock.Table ->
             updateTable(view, previous.table, block.table, images)
@@ -281,7 +289,8 @@ internal class BlockViewBuilder(
 
     // MARK: - Code block
 
-    private fun codeBlockView(language: String?, code: String): View {
+    /** [isReceiving]이면 다이어그램·하이라이터 없이 원문만 그린다. */
+    private fun codeBlockView(language: String?, code: String, isReceiving: Boolean): View {
         val title = TextView(context).apply {
             text = language ?: "code"
             // secondary 회색은 작은 텍스트 대비 기준(4.5:1) 미달 — 테마 텍스트 색을 쓴다 (iOS 동일).
@@ -301,7 +310,7 @@ internal class BlockViewBuilder(
             addView(copy, LinearLayout.LayoutParams(dp(48f), dp(48f)))
         }
 
-        val diagram = codeBlocks.diagramRenderer(language)
+        val diagram = if (isReceiving) null else codeBlocks.diagramRenderer(language)
         val body: View
         var parts: CodeBlockParts? = null
         if (diagram != null) {
@@ -314,12 +323,12 @@ internal class BlockViewBuilder(
                 setTextSize(TypedValue.COMPLEX_UNIT_PX, codePx)
                 typeface = codeTypeface
             }
-            setCode(text, code, language)
+            setCode(text, code, language, highlights = !isReceiving)
             body = HorizontalScrollView(context).apply {
                 isHorizontalScrollBarEnabled = false
                 addView(text)
             }
-            parts = CodeBlockParts(text, copy)
+            parts = CodeBlockParts(text, copy, isReceiving)
         }
 
         return LinearLayout(context).apply {
@@ -335,18 +344,19 @@ internal class BlockViewBuilder(
         }
     }
 
-    /** 같은 언어의 코드 블록이면 본문·복사 원문·색 범위 요청만 바꾼다 (iOS `updateCodeBlock`). */
-    private fun updateCodeBlock(view: View, language: String?, code: String): Boolean {
+    /** 같은 언어·같은 수신 상태의 코드 블록이면 본문·복사 원문·색 범위 요청만 바꾼다 (iOS `updateCodeBlock`). */
+    private fun updateCodeBlock(view: View, language: String?, code: String, isReceiving: Boolean): Boolean {
         val parts = view.tag as? CodeBlockParts ?: return false
+        if (parts.isReceiving != isReceiving) return false
         parts.copy.payload = code
-        setCode(parts.body, code, language)
+        setCode(parts.body, code, language, highlights = !isReceiving)
         return true
     }
 
-    private fun setCode(view: ChipTextView, code: String, language: String?) {
+    private fun setCode(view: ChipTextView, code: String, language: String?, highlights: Boolean) {
         view.highlightJob = null
         view.text = code
-        applyHighlight(view, code, language)
+        if (highlights) applyHighlight(view, code, language)
     }
 
     /** 색 범위가 도착하면 같은 글자·같은 폰트 위에 색만 덮는다 (iOS `applyHighlight`). 실패·미지원은 plain 유지. */

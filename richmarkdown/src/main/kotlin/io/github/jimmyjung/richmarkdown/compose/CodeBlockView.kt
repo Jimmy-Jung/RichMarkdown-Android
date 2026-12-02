@@ -66,9 +66,11 @@ private val COPY_ICON_SIZE = 16.dp
 /**
  * 코드 블록. 헤더(언어 라벨 + 복사) 아래에 가로 스크롤 monospace 본문.
  * 다이어그램 렌더러가 담당하는 언어면 본문만 대체하고 헤더는 남겨 원문을 항상 가져갈 수 있다.
+ *
+ * @param isReceiving 스트리밍으로 아직 받는 중인 코드(열린 펜스). 다이어그램·하이라이터 없이 원문만 그린다.
  */
 @Composable
-internal fun CodeBlockView(language: String?, code: String, ctx: RenderContext) {
+internal fun CodeBlockView(language: String?, code: String, ctx: RenderContext, isReceiving: Boolean = false) {
     val styles = ctx.styles
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(CODE_CORNER_RADIUS))) {
         Row(
@@ -83,26 +85,26 @@ internal fun CodeBlockView(language: String?, code: String, ctx: RenderContext) 
             Spacer(Modifier.weight(1f).widthIn(min = CODE_HEADER_MIN_GAP))
             CopyButton(code, contentDescription = "코드 복사", tint = styles.textColor)
         }
-        val diagram = ctx.codeBlocks.diagramRenderer(language)
+        val diagram = if (isReceiving) null else ctx.codeBlocks.diagramRenderer(language)
         if (diagram != null) {
             Box(Modifier.fillMaxWidth().background(styles.codeBlockBackground)) {
                 diagram.Content(code, ctx.theme, styles.isDark)
             }
         } else {
-            CodeBody(language, code, ctx)
+            CodeBody(language, code, ctx, highlights = !isReceiving)
         }
     }
 }
 
 @Composable
-private fun CodeBody(language: String?, code: String, ctx: RenderContext) {
-    val highlighter = ctx.codeBlocks.highlighter
+private fun CodeBody(language: String?, code: String, ctx: RenderContext, highlights: Boolean) {
+    val highlighter = ctx.codeBlocks.highlighter.takeIf { highlights }
     // state 자체를 언어·구현 인스턴스별로 분리한다. 다른 언어·구현의 색은 섞지 않는다.
     // codeBlocks의 equals는 구현체의 값 동등성이 아니라 참조 동일성을 비교한다.
     // 원문만 바뀌면(스트리밍 tick) 새 결과가 올 때까지 이전 색을 유지한다 — plain으로 되돌렸다 다시 칠하면
     // tick마다 레이아웃이 두 번 일어나고 색이 깜빡인다. 원문 밖으로 나간 범위는 highlightedCode가 버린다.
     var spans by remember(ctx.codeBlocks, language) { mutableStateOf(emptyList<RichMarkdownHighlightSpan>()) }
-    LaunchedEffect(ctx.codeBlocks, language, code) {
+    LaunchedEffect(ctx.codeBlocks, language, code, highlights) {
         val result = if (highlighter == null || language == null || code.isEmpty()) {
             emptyList()
         } else {
