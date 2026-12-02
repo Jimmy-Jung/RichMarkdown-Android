@@ -126,7 +126,19 @@ class RichMarkdownStreamingTextBuffer(scope: CoroutineScope, interval: Duration 
     codeBlocks: RichMarkdownCodeBlockOptions = RichMarkdownCodeBlockOptions.None,
     isDarkTheme: Boolean = isSystemInDarkTheme(),
     onOpenLink: ((android.net.Uri) -> Unit)? = null,     // null → LocalUriHandler
+    // null이면 기존 경로. 최상위 블록마다 호출되며 block()을 불러야 블록이 그려진다 (iOS presentingBlocks)
+    presentingBlocks: (@Composable (info: RichMarkdownBlockInfo, block: @Composable () -> Unit) -> Unit)? = null,
 )
+
+class RichMarkdownBlockInfo {      // 생성자는 internal
+    val index: Int
+    val isLast: Boolean
+    val sourceRangeUtf16: IntRange?  // 표시 중인 문서를 만든 parse identity의 markdown 기준
+    val kind: Kind                   // Text · Code(language, fence) · Table(columns, rows) · Math
+    val source: String               // 그 범위의 원문. 범위가 없으면 ""
+    val codeSource: String?          // 펜스 줄을 뺀 받은 그대로의 코드. 들여쓰기 코드는 파싱된 코드
+    enum class Fence { Open, Closed, Indented }
+}
 
 class RichMarkdownView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : LinearLayout(context, attrs) {
     var markdown: String            // setter가 InputLimits 적용, getter는 canonical 텍스트
@@ -139,6 +151,9 @@ class RichMarkdownView @JvmOverloads constructor(context: Context, attrs: Attrib
     var onContentSizeChange: (() -> Unit)?
 }
 ```
+
+- 수신 중인 코드 블록: 펜스가 열려 있고(`Fence.Open`) 그 블록에 스트리밍 tail 문맥이 내려왔으면(최상위 마지막 블록, 또는 그 안 인용·목록의 마지막 자식) Compose·View 모두 다이어그램 렌더러와 하이라이터를 쓰지 않고 원문 코드(헤더·복사 버튼 유지)를 그린다. 펜스가 닫히거나 `streaming`이 null이 되면 다이어그램·하이라이트로 바뀐다. 정적 문서의 닫히지 않은 펜스는 다이어그램·하이라이트를 쓴다(iOS와 다름).
+- Compose 최상위 블록은 원문 시작 위치를 key로 쓴다. View는 같은 언어·같은 수신 상태의 코드 블록만 제자리 갱신한다.
 
 ## 6. 인라인 수식 baseline 규칙
 

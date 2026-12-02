@@ -5,7 +5,19 @@ semver다. `0.x`에서는 minor 버전에서도 공개 API가 바뀔 수 있다.
 
 ## [Unreleased]
 
+### Added
+
+- `RichMarkdown(presentingBlocks = …)`: 최상위 블록마다 `RichMarkdownBlockInfo`(index·isLast·UTF-16 원문 범위·종류·펜스 상태·
+  `source`·`codeSource`)와 블록 컴포저블을 넘겨, 소비 앱이 다시 파싱하지 않고 블록 주변에 컨트롤을 더한다 (iOS `presentingBlocks`).
+- 코어 `ParsedDocument.blockSourceRanges`와 `ParsedBlock.CodeBlock.fence`(`Open`·`Closed`·`Indented`).
+
 ### Changed
+
+- 스트리밍으로 받는 중인 코드 블록(열린 펜스 + 스트리밍 tail)은 Compose·View 모두 다이어그램·하이라이트 없이 원문으로 그리고,
+  펜스가 닫히거나 스트림이 끝나면 바꾼다. 정적 문서의 닫히지 않은 펜스는 지금처럼 다이어그램·하이라이트를 쓴다.
+  View는 받는 중 tick 사이에 코드 뷰를 다시 만들지 않는다.
+- Compose 최상위 블록이 원문 시작 위치를 key로 써서, 인덱스가 밀려도 블록 상태가 다른 블록으로 옮겨 가지 않는다.
+- 수식이 없는 문서는 Markdown을 한 번만 파싱한다.
 
 - 20 Hz 스트리밍 경로의 재구성을 줄였다. 스트리밍 append는 parse 게시 전에 fallback만 바꾼 상태를 내보내지 않고,
   `RichMarkdown`은 렌더 문맥을 입력별로 remember해 문서가 그대로인 재구성에서 블록 열을 건너뛰며,
