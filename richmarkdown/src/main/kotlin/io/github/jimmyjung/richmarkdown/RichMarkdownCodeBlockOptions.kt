@@ -15,13 +15,18 @@ import io.github.jimmyjung.richmarkdown.core.Utf16Range
  * 담당한다. `richmarkdown`만 쓰는 앱은 JS 런타임도 WebView도 3 MB 번들도 링크하지 않는다.
  *
  * 두 확장 모두 참조 타입이라 **동일 인스턴스** 여부로 비교한다 (Swift `===`). 구현체 내부 상태
- * (JS 컨텍스트, 이미지 캐시)는 값 비교 대상이 아니다.
+ * (JS 컨텍스트, 이미지 캐시)는 값 비교 대상이 아니다. [showsDiagramControls]는 값으로 비교한다.
  */
 class RichMarkdownCodeBlockOptions(
     /** 코드 블록 본문에 색 역할을 부여한다. null이면 plain monospace. */
     val highlighter: RichMarkdownSyntaxHighlighting? = null,
     /** 담당 언어의 코드 블록을 다이어그램 뷰로 대체한다. */
     val diagram: RichMarkdownDiagramRendering? = null,
+    /**
+     * Compose 다이어그램 블록에 원문 복사와 코드·미리 보기 전환을 표시한다.
+     * View 렌더러는 이 값을 쓰지 않는다 (iOS도 SwiftUI에만 있다).
+     */
+    val showsDiagramControls: Boolean = false,
 ) {
     /** 이 코드 블록 언어를 담당하는 다이어그램 렌더러. 없으면 null. */
     internal fun diagramRenderer(language: String?): RichMarkdownDiagramRendering? {
@@ -33,10 +38,15 @@ class RichMarkdownCodeBlockOptions(
     override fun equals(other: Any?): Boolean =
         other is RichMarkdownCodeBlockOptions &&
             highlighter === other.highlighter &&
-            diagram === other.diagram
+            diagram === other.diagram &&
+            showsDiagramControls == other.showsDiagramControls
 
-    override fun hashCode(): Int =
-        31 * System.identityHashCode(highlighter) + System.identityHashCode(diagram)
+    override fun hashCode(): Int {
+        var result = System.identityHashCode(highlighter)
+        result = 31 * result + System.identityHashCode(diagram)
+        result = 31 * result + showsDiagramControls.hashCode()
+        return result
+    }
 
     companion object {
         /** 아무 확장도 걸지 않은 기본값. */

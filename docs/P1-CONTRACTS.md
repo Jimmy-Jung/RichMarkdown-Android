@@ -153,6 +153,7 @@ class RichMarkdownView @JvmOverloads constructor(context: Context, attrs: Attrib
 ```
 
 - 수신 중인 코드 블록: 펜스가 열려 있고(`Fence.Open`) 그 블록에 스트리밍 tail 문맥이 내려왔으면(최상위 마지막 블록, 또는 그 안 인용·목록의 마지막 자식) Compose·View 모두 다이어그램 렌더러와 하이라이터를 쓰지 않고 원문 코드(헤더·복사 버튼 유지)를 그린다. 펜스가 닫히거나 `streaming`이 null이 되면 다이어그램·하이라이트로 바뀐다. 정적 문서의 닫히지 않은 펜스는 다이어그램·하이라이트를 쓴다(iOS와 다름).
+- `RichMarkdownCodeBlockOptions(highlighter, diagram, showsDiagramControls = false)`: `showsDiagramControls`는 Compose 전용이다. 켜면 받는 중이 아닌 다이어그램 블록의 헤더에 언어 라벨(heading)과 [복사, 코드, 미리 보기] 버튼(48dp, 모드 버튼은 선택 상태 포함)을 두고 본문을 원문 코드와 다이어그램 사이에서 바꾼다. 기본은 미리 보기, 모드는 블록 identity 동안 유지한다. View 렌더러는 무시한다(iOS UIKit도 없다). 옵션 동등성에 포함된다.
 - Compose 최상위 블록은 원문 시작 위치를 key로 쓴다. View는 같은 언어·같은 수신 상태의 코드 블록만 제자리 갱신한다.
 
 ## 6. 인라인 수식 baseline 규칙

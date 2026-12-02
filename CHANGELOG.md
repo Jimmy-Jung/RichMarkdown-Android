@@ -10,6 +10,8 @@ semver다. `0.x`에서는 minor 버전에서도 공개 API가 바뀔 수 있다.
 - `RichMarkdown(presentingBlocks = …)`: 최상위 블록마다 `RichMarkdownBlockInfo`(index·isLast·UTF-16 원문 범위·종류·펜스 상태·
   `source`·`codeSource`)와 블록 컴포저블을 넘겨, 소비 앱이 다시 파싱하지 않고 블록 주변에 컨트롤을 더한다 (iOS `presentingBlocks`).
 - 코어 `ParsedDocument.blockSourceRanges`와 `ParsedBlock.CodeBlock.fence`(`Open`·`Closed`·`Indented`).
+- `RichMarkdownCodeBlockOptions(showsDiagramControls = true)`: Compose 다이어그램 블록 헤더에 원문 복사와 코드·미리 보기 전환 버튼을
+  둔다. 기본은 미리 보기이고, 받는 중인 코드 블록에는 표시하지 않는다. View 렌더러는 이 값을 쓰지 않는다 (iOS SwiftUI 전용과 같다).
 
 ### Changed
 
