@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -23,6 +24,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.jimmyjung.richmarkdown.core.CodeFence
 import io.github.jimmyjung.richmarkdown.core.ParsedBlock
+import io.github.jimmyjung.richmarkdown.core.ParsedDocument
 
 /** iOS `VStack(alignment: .leading, spacing: 12)` — 최상위 블록 간격. */
 internal val BLOCK_SPACING: Dp = 12.dp
@@ -38,6 +40,29 @@ private val LIST_MARKER_SPACING = 8.dp
 
 /** 깊이별 비순서 마커. 0단계 `•`는 iOS와 같고 하위 단계는 Android 관례(◦ ▪)를 따른다. */
 private val BULLETS = listOf("•", "◦", "▪")
+
+/**
+ * 최상위 블록 열. 블록마다 원문 시작 위치를 key로 써서, 앞쪽 블록 수가 바뀌어 인덱스가 밀려도
+ * remember 상태(하이라이트 색·다이어그램)가 다른 블록으로 옮겨 가지 않는다. 중첩 열은 [BlockColumn]을 쓴다.
+ */
+@Composable
+internal fun DocumentBlocks(
+    document: ParsedDocument,
+    ctx: RenderContext,
+    tail: StreamingTailContext?,
+    modifier: Modifier = Modifier,
+) {
+    val blocks = document.blocks
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(BLOCK_SPACING)) {
+        blocks.forEachIndexed { index, block ->
+            val range = document.blockSourceRanges.getOrNull(index)
+            // 범위를 모르는 블록은 음수 key를 써서 원문 위치 key와 겹치지 않게 한다.
+            key(range?.start ?: (-1 - index)) {
+                BlockView(block, ctx, tail.takeIf { index == blocks.lastIndex }, listDepth = 0)
+            }
+        }
+    }
+}
 
 /** 블록 열. 스트리밍 tail 문맥은 마지막 블록에만 내려간다 (iOS `offset == lastIndex ? tail : nil`). */
 @Composable

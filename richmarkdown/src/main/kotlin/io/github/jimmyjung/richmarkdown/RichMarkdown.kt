@@ -18,7 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.sp
-import io.github.jimmyjung.richmarkdown.compose.BlockColumn
+import io.github.jimmyjung.richmarkdown.compose.DocumentBlocks
 import io.github.jimmyjung.richmarkdown.compose.RenderContext
 import io.github.jimmyjung.richmarkdown.compose.ResolvedTheme
 import io.github.jimmyjung.richmarkdown.compose.StreamingTailContext
@@ -100,7 +100,7 @@ fun RichMarkdown(
                 RenderContext(styles, images, codeBlocks, fontSizePx, colorArgb, onOpenLink)
             }
             val tail = remember(streaming, dollarMath) { streaming?.let { StreamingTailContext(it, dollarMath.toCore()) } }
-            BlockColumn(document.blocks, ctx, tail, Modifier.fillMaxWidth())
+            DocumentBlocks(document, ctx, tail, Modifier.fillMaxWidth())
         } else {
             // Request가 입력을 제한해 보관하므로 raw markdown을 UI에 직접 전달하지 않는다.
             BasicText(request.markdown, Modifier.fillMaxWidth(), style = styles.body)
