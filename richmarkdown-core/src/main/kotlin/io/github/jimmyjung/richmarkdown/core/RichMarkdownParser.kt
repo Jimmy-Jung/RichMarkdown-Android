@@ -39,9 +39,9 @@ import org.commonmark.parser.Parser
 import org.commonmark.renderer.markdown.MarkdownRenderer
 
 /**
- * 2-pass 파이프라인 (iOS DEVELOPMENT.md §3):
+ * 파싱 파이프라인 (iOS DEVELOPMENT.md §3):
  * 사전 byte 상한 → 1차 파싱(금지 범위/paragraph 수집) → 원문 수식 스캔
- * → 길이 보존 mask → 2차 파싱 → [ParsedDocument].
+ * → 길이 보존 mask → 2차 파싱 → [ParsedDocument]. 가릴 수식이 없으면 2차 파싱을 건너뛴다.
  *
  * 파서는 commonmark-java(D3). `SourceSpan.inputIndex`가 UTF-16 code unit이라 mask 단위도 같다.
  */
@@ -67,17 +67,27 @@ public object RichMarkdownParser {
 
     private fun parseBounded(bounded: InputLimits.BoundedInput, dollarMath: DollarMathOptions): ParsedDocument {
         val text = bounded.text
-        val scan = scanMath(text, dollarMath)
+        val firstPass = parser.parse(text)
+        val scan = scanMath(firstPass, text, dollarMath)
 
         // 보호 버퍼로 2차 파싱. 길이가 같아 위치를 원문에 그대로 쓴다.
+        // 가릴 수식이 없으면 보호 버퍼가 원문과 같으므로 1차 AST를 그대로 쓴다.
         val masked = MathProtector.protect(text, scan.spans)
-        val secondPass = parser.parse(masked)
+        val document = if (scan.spans.isEmpty()) firstPass else parser.parse(masked)
 
         val builder = ModelBuilder(text, masked, scan.spans)
-        val blocks = secondPass.children().mapNotNull { builder.convertBlock(it) }
+        val blocks = ArrayList<ParsedBlock>()
+        val blockSourceRanges = ArrayList<Utf16Range?>()
+        for (child in document.children()) {
+            // 참조 정의처럼 본문에 표시하지 않는 노드는 범위도 남기지 않아 두 목록의 인덱스가 맞는다.
+            val block = builder.convertBlock(child) ?: continue
+            blocks.add(block)
+            blockSourceRanges.add(child.utf16Range(text.length))
+        }
 
         return ParsedDocument(
             blocks = blocks,
+            blockSourceRanges = blockSourceRanges,
             wasTruncated = bounded.wasTruncated,
             diagnostics = scan.diagnostics,
         )
@@ -92,16 +102,17 @@ public object RichMarkdownParser {
         dollarMath: DollarMathOptions,
         excludingRanges: List<Utf16Range> = emptyList(),
     ): List<ProtectedMathSpan> =
-        scanMath(markdown, dollarMath, excludingRanges).spans.filter { !it.kind.isDisplay }
+        scanMath(parser.parse(markdown), markdown, dollarMath, excludingRanges).spans.filter { !it.kind.isDisplay }
 
     private fun scanMath(
+        firstPass: Node,
         text: String,
         dollarMath: DollarMathOptions,
         additionalForbiddenRanges: List<Utf16Range> = emptyList(),
     ): MathScanner.Result {
         // 1차 파싱은 code/HTML/link/image 금지 문맥과 paragraph 범위만 수집한다.
         val collector = Pass1Collector(text.length)
-        parser.parse(text).accept(collector)
+        firstPass.accept(collector)
 
         return MathScanner(
             text = text,
@@ -261,10 +272,16 @@ public object RichMarkdownParser {
 
             is FencedCodeBlock -> {
                 val language = node.info?.trim(::isFoundationWhitespace)?.takeIf { it.isNotEmpty() }
-                ParsedBlock.CodeBlock(language = language, code = node.literal.orEmpty().removeSuffix("\n"))
+                // 닫는 펜스를 아직 받지 못한 블록은 파서가 닫는 길이를 기록하지 않는다.
+                val fence = if (node.closingFenceLength != null) CodeFence.Closed else CodeFence.Open
+                ParsedBlock.CodeBlock(language = language, code = node.literal.orEmpty().removeSuffix("\n"), fence = fence)
             }
 
-            is IndentedCodeBlock -> ParsedBlock.CodeBlock(language = null, code = node.literal.orEmpty().removeSuffix("\n"))
+            is IndentedCodeBlock -> ParsedBlock.CodeBlock(
+                language = null,
+                code = node.literal.orEmpty().removeSuffix("\n"),
+                fence = CodeFence.Indented,
+            )
 
             is BlockQuote -> ParsedBlock.BlockQuote(node.children().mapNotNull(::convertBlock))
 

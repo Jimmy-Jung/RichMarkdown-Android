@@ -13,6 +13,11 @@ import java.net.URISyntaxException
 @InternalRichMarkdownApi
 public data class ParsedDocument(
     val blocks: List<ParsedBlock>,
+    /**
+     * [blocks]와 같은 인덱스의 최상위 블록 원문 범위(bounded 원문 기준 UTF-16). 위치를 모르면 null.
+     * 렌더러가 블록 identity와 원문 조각을 얻는 데 쓴다.
+     */
+    val blockSourceRanges: List<Utf16Range?> = emptyList(),
     val wasTruncated: Boolean = false,
     val diagnostics: List<MathDiagnostic> = emptyList(),
 ) {
@@ -52,13 +57,27 @@ public data class ParsedDocument(
 public sealed interface ParsedBlock {
     public data class Paragraph(val runs: List<InlineRun>) : ParsedBlock
     public data class Heading(val level: Int, val runs: List<InlineRun>) : ParsedBlock
-    public data class CodeBlock(val language: String?, val code: String) : ParsedBlock
+    public data class CodeBlock(
+        val language: String?,
+        val code: String,
+        val fence: CodeFence = CodeFence.Indented,
+    ) : ParsedBlock
     public data class BlockMath(val segment: MathSegment) : ParsedBlock
     public data class BlockQuote(val children: List<ParsedBlock>) : ParsedBlock
     public data class UnorderedList(val items: List<List<ParsedBlock>>) : ParsedBlock
     public data class OrderedList(val start: Int, val items: List<List<ParsedBlock>>) : ParsedBlock
     public data class Table(val table: ParsedTable) : ParsedBlock
     public data object ThematicBreak : ParsedBlock
+}
+
+/** 코드 블록의 펜스 상태 (iOS `ParsedCodeFence`). 스트리밍 렌더러가 아직 받는 중인 코드를 구별한다. */
+@InternalRichMarkdownApi
+public enum class CodeFence {
+    /** 여는 펜스만 있고 닫는 펜스가 아직 없다. */
+    Open,
+    Closed,
+    /** 들여쓰기 코드 블록. 펜스가 없다. */
+    Indented,
 }
 
 @InternalRichMarkdownApi
