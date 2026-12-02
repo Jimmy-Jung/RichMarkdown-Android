@@ -13,7 +13,7 @@ package io.github.jimmyjung.richmarkdown.core
  * - link/image 전체 범위는 soft range: 수식 span이 완전히 포함하면 수식이 이기고,
  *   delimiter가 range 안에 있으면(부분 겹침 포함) 수식이 아니다.
  *   → `[\(x\)](url)`은 보호되고 `\([a](b)\)`는 수식이다.
- * - block 수식은 1차 AST paragraph 전체 기준으로 판정하고, 나머지 허용 범위에서 inline을 찾는다.
+ * - 먼저 문단 전체를 감싼 표시 수식을 찾고, 남은 범위에서 문단 중간의 표시 수식과 인라인 수식을 찾는다.
  *
  * 위치 단위는 UTF-16 code unit이다 (iOS는 UTF-8 byte). 규칙은 동일하다.
  */
@@ -22,7 +22,7 @@ public class MathScanner(
     private val text: String,
     forbiddenRanges: List<Utf16Range>,
     softRanges: List<Utf16Range> = emptyList(),
-    private val paragraphRanges: List<Utf16Range>,
+    paragraphRanges: List<Utf16Range>,
     private val dollarMath: DollarMathOptions,
 ) {
     public constructor(
@@ -44,6 +44,7 @@ public class MathScanner(
         val diagnostics: List<MathDiagnostic>,
     )
 
+    private val paragraphRanges = paragraphRanges.sortedBy { it.start }
     private val chars: CharArray = text.toCharArray()
 
     /** 줄 종료(LF·CR) 위치(오름차순). opener마다 줄 끝까지 훑으면 한 줄에 구분자가 많을 때 O(n²)다 (iOS와 동일). */
@@ -65,7 +66,7 @@ public class MathScanner(
             blockSpan(paragraph, diagnostics)?.let(spans::add)
         }
 
-        // 2) inline 수식: hard barrier와 block span을 배리어로 두고 허용 구간에서 탐색.
+        // 2) 나머지 수식: 코드·HTML과 이미 찾은 블록을 제외한 구간에서 탐색.
         val barriers = Utf16Range.merged(hardRanges + spans.map { it.originalRange })
         for (segment in allowedSegments(barriers)) {
             scanInline(segment, spans, diagnostics)
@@ -92,15 +93,13 @@ public class MathScanner(
 
         // \[ ... \]
         if (chars[s] == '\\' && chars[s + 1] == '[' && !isBackslashEscaped(s)) {
-            if (!(e - s >= 4 && chars[e - 2] == '\\' && chars[e - 1] == ']' && !isBackslashEscaped(e - 2))) {
+            val close = firstUnescapedDelimiter('\\', ']', Utf16Range(s + 2, e))
+            if (close == null) {
                 diagnostics.add(MathDiagnostic(MathDiagnostic.Kind.UnterminatedDelimiter, trimmed))
                 return null
             }
-            // 내부에 조기 닫힘 \] 이 있으면 paragraph 전체 wrap이 아니다.
-            if (firstUnescapedDelimiter('\\', ']', Utf16Range(s + 2, e - 2)) != null) {
-                diagnostics.add(MathDiagnostic(MathDiagnostic.Kind.NestedDelimiter, trimmed))
-                return null
-            }
+            // 문단 앞에서 시작해도 닫는 구분자 뒤에 본문이 있으면 아래 스캔에서 처리한다.
+            if (close + 2 != e) return null
             val inner = trimWhitespace(Utf16Range(s + 2, e - 2))
             if (inner.isEmpty) {
                 diagnostics.add(MathDiagnostic(MathDiagnostic.Kind.EmptyMath, trimmed))
@@ -143,6 +142,7 @@ public class MathScanner(
         // 같은 줄에서 한 번 `\)`가 없다고 판정되면 그 줄의 나머지 `\(`도 닫히지 않는다. opener마다 줄 끝까지
         // 다시 훑으면 O(n²)다 (fixture pathological/paren-math-open-run-10000, iOS와 동일).
         var unterminatedParenLine: Utf16Range? = null
+        var bracketSearchExhaustedUntil = segment.start
         while (i < segment.end) {
             val c = chars[i]
             if (c == '\\' && i + 1 < segment.end && chars[i + 1] == '(' && !isBackslashEscaped(i)) {
@@ -164,8 +164,30 @@ public class MathScanner(
                 continue
             }
             if (c == '\\' && i + 1 < segment.end && chars[i + 1] == '[' && !isBackslashEscaped(i)) {
-                // ponytail: paragraph 전체가 아닌 \[...\]는 v1에서 plain text + diagnostic.
-                // 필요가 측정되면 inline display로 승격한다.
+                val paragraph = if (i >= bracketSearchExhaustedUntil && !insideSoftRange(i)) paragraphContaining(i) else null
+                if (paragraph != null) {
+                    val limit = minOf(paragraph.end, segment.end)
+                    val contentStart = i + 2
+                    val close = if (contentStart <= limit) {
+                        firstUnescapedDelimiter('\\', ']', Utf16Range(contentStart, limit))
+                    } else null
+                    if (close != null) {
+                        val content = Utf16Range(contentStart, close)
+                        val range = Utf16Range(i, close + 2)
+                        if (firstUnescapedDelimiter('\\', '[', content) != null) {
+                            diagnostics.add(MathDiagnostic(MathDiagnostic.Kind.NestedDelimiter, range))
+                            i = range.end
+                            continue
+                        }
+                        if (!trimWhitespace(content).isEmpty && softRangesAllow(span = range, content = content)) {
+                            spans.add(makeSpan(range, MathKind.DisplayBracket))
+                            i = range.end
+                            continue
+                        }
+                    } else {
+                        bracketSearchExhaustedUntil = limit
+                    }
+                }
                 diagnostics.add(
                     MathDiagnostic(
                         MathDiagnostic.Kind.NonParagraphDisplayDelimiter,
@@ -202,6 +224,16 @@ public class MathScanner(
             }
             i += 1
         }
+    }
+
+    private fun paragraphContaining(offset: Int): Utf16Range? {
+        var low = 0
+        var high = paragraphRanges.size
+        while (low < high) {
+            val mid = (low + high) / 2
+            if (paragraphRanges[mid].end <= offset) low = mid + 1 else high = mid
+        }
+        return paragraphRanges.getOrNull(low)?.takeIf { offset >= it.start && offset < it.end }
     }
 
     /**

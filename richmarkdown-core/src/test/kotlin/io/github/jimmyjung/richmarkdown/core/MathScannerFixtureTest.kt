@@ -84,10 +84,47 @@ class MathScannerFixtureTest {
     }
 
     @Test
-    fun midParagraphDisplayBracketStaysPlainText() {
-        val result = scan("""이건 \[x+y\] 인라인 위치다.""")
-        assertTrue(result.spans.isEmpty())
-        assertTrue(result.has(MathDiagnostic.Kind.NonParagraphDisplayDelimiter))
+    fun midParagraphDisplayBracketIsBlockMath() {
+        val text = """이건 \[x+y\] 표시 수식이다."""
+        val result = scan(text)
+        assertEquals(listOf(MathKind.DisplayBracket), result.kinds())
+        assertEquals(listOf("x+y"), result.latex())
+        assertEquals(rangeOf(text, """\[x+y\]"""), result.spans.single().originalRange)
+        assertTrue(result.diagnostics.isEmpty())
+    }
+
+    @Test
+    fun displayBracketsSplitParagraphPreservingStyleAndSource() {
+        val text = """**공비는** \[r=3\] &amp; 다음은 \[s=9\] 입니다."""
+        val doc = RichMarkdownParser.parse(text)
+        assertEquals(5, doc.blocks.size)
+        assertEquals(listOf(MathKind.DisplayBracket, MathKind.DisplayBracket), doc.allMathSegments.map { it.kind })
+        assertEquals(listOf("r=3", "s=9"), doc.allMathSegments.map { it.latex })
+        assertTrue(doc.diagnostics.isEmpty())
+        assertEquals(ParsedBlock.Paragraph(listOf(InlineRun(InlineContent.Text("공비는"), bold = true))), doc.blocks[0])
+        assertEquals(ParsedBlock.Paragraph(listOf(InlineRun(InlineContent.Text("& 다음은")))), doc.blocks[2])
+        assertEquals(ParsedBlock.Paragraph(listOf(InlineRun(InlineContent.Text("입니다.")))), doc.blocks[4])
+        assertEquals(
+            listOf("**공비는**", """\[r=3\]""", "&amp; 다음은", """\[s=9\]""", "입니다."),
+            doc.blockSourceRanges.filterNotNull().map { text.substring(it.start, it.end) },
+        )
+    }
+
+    @Test
+    fun multilineDisplayBracketKeepsSurroundingText() {
+        val doc = RichMarkdownParser.parse("공비는 \\[\nr = 3\n\\] &amp; 다음입니다.")
+        assertEquals(3, doc.blocks.size)
+        assertEquals(listOf("r = 3"), doc.allMathSegments.map { it.latex })
+        assertEquals(ParsedBlock.Paragraph(listOf(InlineRun(InlineContent.Text("공비는")))), doc.blocks[0])
+        assertEquals(ParsedBlock.Paragraph(listOf(InlineRun(InlineContent.Text("& 다음입니다.")))), doc.blocks[2])
+        assertTrue(doc.diagnostics.isEmpty())
+    }
+
+    @Test
+    fun displayBracketDoesNotCrossParagraphOrCode() {
+        assertTrue(RichMarkdownParser.parse("앞 \\[x\n\n다음\\] 끝").allMathSegments.isEmpty())
+        assertTrue(RichMarkdownParser.parse("""앞 \[x `code` y\] 끝""").allMathSegments.isEmpty())
+        assertTrue(RichMarkdownParser.parse("""앞 \\[x\\] 끝""").allMathSegments.isEmpty())
     }
 
     // MARK: - inline $$ ... $$ (opt-in InlineDouble)
@@ -320,10 +357,10 @@ class MathScannerFixtureTest {
     }
 
     @Test
-    fun blockBracketWithEarlyCloserIsNested() {
+    fun firstDisplayCloserEndsTheMath() {
         val result = scan("\\[ a \\] b \\]")
-        assertTrue(result.spans.isEmpty())
-        assertTrue(result.has(MathDiagnostic.Kind.NestedDelimiter))
+        assertEquals(listOf("a"), result.latex())
+        assertTrue(result.diagnostics.isEmpty())
     }
 
     @Test
@@ -331,7 +368,7 @@ class MathScannerFixtureTest {
         val result = scan("\\[ a + b")
         assertTrue(result.spans.isEmpty())
         assertTrue(result.has(MathDiagnostic.Kind.UnterminatedDelimiter))
-        // inline 단계의 NonParagraphDisplayDelimiter도 함께 기록된다 (paragraph 전체가 아니므로).
+        // 표시 수식을 완성할 닫는 구분자가 없어 원문으로 남는다.
         assertTrue(result.has(MathDiagnostic.Kind.NonParagraphDisplayDelimiter))
     }
 

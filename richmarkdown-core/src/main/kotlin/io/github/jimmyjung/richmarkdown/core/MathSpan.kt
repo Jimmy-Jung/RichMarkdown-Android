@@ -8,7 +8,7 @@ package io.github.jimmyjung.richmarkdown.core
 public enum class MathKind(public val isDisplay: Boolean) {
     /** `\( ... \)` */
     InlineParen(isDisplay = false),
-    /** `\[ ... \]` — 공백 제외 paragraph 전체일 때만 */
+    /** `\[ ... \]` — 같은 문단 안의 표시 수식 */
     DisplayBracket(isDisplay = true),
     /** `$ ... $` (opt-in) */
     InlineDollar(isDisplay = false),

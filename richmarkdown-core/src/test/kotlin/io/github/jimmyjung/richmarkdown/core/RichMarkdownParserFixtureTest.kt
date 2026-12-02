@@ -165,11 +165,11 @@ class RichMarkdownParserFixtureTest {
     @Test
     fun escapedMathDelimitersKeepBackslash() {
         // 수식으로 인식되지 않은 구분자는 backslash를 유지해야 한다 (fail-open 계약).
-        val doc = parse("미완성 \\(x + y 와 빈 \\(\\) 와 인라인 위치 \\[x+y\\]")
+        val doc = parse("미완성 \\(x + y 와 빈 \\(\\) 와 미완성 표시 수식 \\[x+y")
         val text = plainText(firstParagraphRuns(doc))
         assertContains(text, "\\(x + y")
         assertContains(text, "\\(\\)")
-        assertContains(text, "\\[x+y\\]")
+        assertContains(text, "\\[x+y")
     }
 
     @Test

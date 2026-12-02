@@ -80,9 +80,17 @@ public object RichMarkdownParser {
         val blockSourceRanges = ArrayList<Utf16Range?>()
         for (child in document.children()) {
             // 참조 정의처럼 본문에 표시하지 않는 노드는 범위도 남기지 않아 두 목록의 인덱스가 맞는다.
-            val block = builder.convertBlock(child) ?: continue
-            blocks.add(block)
-            blockSourceRanges.add(child.utf16Range(text.length))
+            val pieces = builder.splitDisplayMath(child)
+            if (pieces != null) {
+                for ((block, range) in pieces) {
+                    blocks.add(block)
+                    blockSourceRanges.add(range)
+                }
+            } else {
+                val block = builder.convertBlock(child) ?: continue
+                blocks.add(block)
+                blockSourceRanges.add(child.utf16Range(text.length))
+            }
         }
 
         return ParsedDocument(
@@ -205,7 +213,7 @@ public object RichMarkdownParser {
         private val parsed: String,
         spans: List<ProtectedMathSpan>,
     ) {
-        private val inlineSpans = spans.filter { !it.kind.isDisplay }
+        private val mathSpans = spans
         private val displaySpans = spans.filter { it.kind.isDisplay }
 
         private fun Node.range(): Utf16Range? {
@@ -261,12 +269,7 @@ public object RichMarkdownParser {
         }
 
         fun convertBlock(node: Node): ParsedBlock? = when (node) {
-            is Paragraph -> {
-                val range = node.range()
-                val display = range?.let { r -> spansOverlapping(displaySpans, r).firstOrNull() }
-                if (display != null) ParsedBlock.BlockMath(MathSegment(display))
-                else ParsedBlock.Paragraph(inlineRuns(node))
-            }
+            is Paragraph -> ParsedBlock.Paragraph(inlineRuns(node))
 
             is Heading -> ParsedBlock.Heading(level = node.level, runs = inlineRuns(node))
 
@@ -283,7 +286,7 @@ public object RichMarkdownParser {
                 fence = CodeFence.Indented,
             )
 
-            is BlockQuote -> ParsedBlock.BlockQuote(node.children().mapNotNull(::convertBlock))
+            is BlockQuote -> ParsedBlock.BlockQuote(convertChildren(node))
 
             is BulletList -> ParsedBlock.UnorderedList(items = listItems(node))
 
@@ -305,7 +308,85 @@ public object RichMarkdownParser {
         }
 
         private fun listItems(list: Node): List<List<ParsedBlock>> =
-            list.children().filterIsInstance<ListItem>().map { item -> item.children().mapNotNull(::convertBlock) }
+            list.children().filterIsInstance<ListItem>().map(::convertChildren)
+
+        private fun convertChildren(node: Node): List<ParsedBlock> = buildList {
+            for (child in node.children()) {
+                val pieces = splitDisplayMath(child)
+                if (pieces != null) {
+                    for ((block, _) in pieces) add(block)
+                } else {
+                    convertBlock(child)?.let(::add)
+                }
+            }
+        }
+
+        fun splitDisplayMath(node: Node): List<Pair<ParsedBlock, Utf16Range>>? {
+            if (displaySpans.isEmpty() || node !is Paragraph) return null
+            val range = node.range() ?: return null
+            val displays = spansOverlapping(displaySpans, range)
+            val first = displays.firstOrNull() ?: return null
+            if (displays.size == 1 && first.originalRange == trimmedSourceRange(range)) {
+                return listOf(ParsedBlock.BlockMath(MathSegment(first)) to range)
+            }
+
+            val runs = inlineRuns(node)
+            if (!displays.all { range.contains(it.originalRange) } ||
+                runs.count { (it.content as? InlineContent.Math)?.segment?.kind?.isDisplay == true } != displays.size
+            ) {
+                return listOfNotNull(fallbackBlock(node)?.let { it to range })
+            }
+            val pieces = ArrayList<Pair<ParsedBlock, Utf16Range>>()
+            var firstRun = 0
+            var firstChar = range.start
+            var displayIndex = 0
+            for ((index, run) in runs.withIndex()) {
+                val segment = (run.content as? InlineContent.Math)?.segment ?: continue
+                if (!segment.kind.isDisplay) continue
+                val source = displays[displayIndex].originalRange
+                paragraphBesideDisplay(runs.subList(firstRun, index))?.let { text ->
+                    pieces.add(text to trimmedSourceRange(Utf16Range(firstChar, source.start)))
+                }
+                pieces.add(ParsedBlock.BlockMath(segment) to source)
+                firstRun = index + 1
+                firstChar = source.end
+                displayIndex++
+            }
+            paragraphBesideDisplay(runs.subList(firstRun, runs.size))?.let { text ->
+                pieces.add(text to trimmedSourceRange(Utf16Range(firstChar, range.end)))
+            }
+            return pieces
+        }
+
+        private fun trimmedSourceRange(range: Utf16Range): Utf16Range {
+            fun space(char: Char): Boolean = char == ' ' || char == '\t' || char == '\n' || char == '\r'
+            var start = range.start
+            var end = range.end
+            while (start < end && space(original[start])) start++
+            while (end > start && space(original[end - 1])) end--
+            return Utf16Range(start, end)
+        }
+
+        /** 표시 수식이 별도 줄을 차지하므로 경계의 공백과 줄바꿈을 문단에 남기지 않는다. */
+        private fun paragraphBesideDisplay(runs: List<InlineRun>): ParsedBlock.Paragraph? {
+            fun spacing(run: InlineRun): Boolean = when (val content = run.content) {
+                is InlineContent.Text -> content.text.all { it == ' ' || it == '\t' }
+                InlineContent.SoftBreak, InlineContent.HardBreak -> true
+                else -> false
+            }
+            val start = runs.indexOfFirst { !spacing(it) }
+            if (start == -1) return null
+            val end = runs.indexOfLast { !spacing(it) }
+            val trimmed = runs.subList(start, end + 1).toMutableList()
+            (trimmed.first().content as? InlineContent.Text)?.let { content ->
+                trimmed[0] = trimmed[0].copy(content = InlineContent.Text(content.text.trimStart(' ', '\t')))
+            }
+            val last = trimmed.lastIndex
+            (trimmed[last].content as? InlineContent.Text)?.let { content ->
+                trimmed[last] = trimmed[last].copy(content = InlineContent.Text(content.text.trimEnd(' ', '\t')))
+            }
+            return ParsedBlock.Paragraph(trimmed)
+        }
 
         private fun convertTable(table: TableBlock): ParsedBlock? {
             val headRow = table.children().filterIsInstance<TableHead>().firstOrNull()
@@ -449,7 +530,7 @@ public object RichMarkdownParser {
             // span이 없으면 2차 파싱의 Text가 Markdown entity/escape를 이미 해제했다.
             // 단, 수식 구분자 escape는 malformed LaTeX를 원문으로 보여 주는 fail-open 계약이라
             // 원문 slice 경로를 유지한다. 이 fast path가 entity Text마다 파서를 다시 돌리는 경로를 막는다.
-            val overlapping = spansOverlapping(inlineSpans, range)
+            val overlapping = spansOverlapping(mathSpans, range)
             val source = original.substring(range.start, range.end)
             if (overlapping.isEmpty() && !containsLiteralMathDelimiterEscape(source)) {
                 runs.add(style(InlineContent.Text(text.literal.orEmpty())))
@@ -465,11 +546,13 @@ public object RichMarkdownParser {
             var cursor = range.start
             for (span in overlapping) {
                 val spanRange = span.originalRange
-                // 부분 겹침은 발생하지 않아야 한다. fail-open으로 원문 텍스트에 남긴다.
-                if (spanRange.start < cursor || spanRange.end > range.end) continue
-                if (cursor < spanRange.start) runs.add(style(InlineContent.Text(slice(cursor, spanRange.start))))
-                runs.add(style(InlineContent.Math(MathSegment(span))))
-                cursor = spanRange.end
+                if (!span.kind.isDisplay && !range.contains(spanRange)) continue
+                val coveredStart = maxOf(spanRange.start, range.start)
+                val coveredEnd = minOf(spanRange.end, range.end)
+                if (cursor < coveredStart) runs.add(style(InlineContent.Text(slice(cursor, coveredStart))))
+                // 여러 줄의 표시 수식은 첫 Text에서만 내보내고, 나머지 가린 부분은 건너뛴다.
+                if (coveredStart == spanRange.start) runs.add(style(InlineContent.Math(MathSegment(span))))
+                cursor = coveredEnd
             }
             if (cursor < range.end) runs.add(style(InlineContent.Text(slice(cursor, range.end))))
         }
@@ -486,19 +569,21 @@ public object RichMarkdownParser {
             style: (InlineContent) -> InlineRun,
             runs: MutableList<InlineRun>,
         ): Boolean {
-            if (!spans.all { range.contains(it.originalRange) }) return false
+            if (!spans.all { it.kind.isDisplay || range.contains(it.originalRange) }) return false
 
             val markers = OpaqueMarkerFactory(source, decodedText)
             val markdown = StringBuilder()
             var cursor = range.start
-            val mathMarkers = ArrayList<Pair<String, ProtectedMathSpan>>()
+            val mathMarkers = ArrayList<Pair<String, ProtectedMathSpan?>>()
 
             for (span in spans) {
-                markdown.append(original, cursor, span.originalRange.start)
+                val coveredStart = maxOf(span.originalRange.start, range.start)
+                val coveredEnd = minOf(span.originalRange.end, range.end)
+                markdown.append(original, cursor, coveredStart)
                 val marker = markers.next()
                 markdown.append(marker)
-                mathMarkers.add(marker to span)
-                cursor = span.originalRange.end
+                mathMarkers.add(marker to span.takeIf { coveredStart == it.originalRange.start })
+                cursor = coveredEnd
             }
             markdown.append(original, cursor, range.end)
 
@@ -511,7 +596,7 @@ public object RichMarkdownParser {
                 val markerIndex = decoded.indexOf(marker, textStart)
                 if (markerIndex < 0) return false
                 if (textStart < markerIndex) runs.add(style(InlineContent.Text(decoded.substring(textStart, markerIndex))))
-                runs.add(style(InlineContent.Math(MathSegment(span))))
+                if (span != null) runs.add(style(InlineContent.Math(MathSegment(span))))
                 textStart = markerIndex + marker.length
             }
             if (textStart < decoded.length) runs.add(style(InlineContent.Text(decoded.substring(textStart))))
