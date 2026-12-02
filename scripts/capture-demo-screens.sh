@@ -4,10 +4,12 @@
 #
 # 데모 앱 스크린샷과 SSE 스트리밍·블록 편집 GIF를 다시 만든다 (iOS `scripts/capture-sse-gifs.sh` 대응).
 # 전제: 대상 기기에 최신 `demo` 디버그 APK 설치, adb·ffmpeg·python3 사용 가능.
-# 산출물: 홈·쇼케이스·채팅·코드 확장·SSE·블록 편집 정지컷 9장, 05-sse-streaming.gif, 10-block-editor.gif
+# 산출물: 홈·쇼케이스·채팅·코드 확장·SSE·블록 편집 정지컷 9장, 05-sse-streaming.gif, 10-block-editor.gif,
+#         Compose Mermaid 컨트롤(미리 보기·코드)과 받는 중 코드 블록 정지컷 11~13
 #
 # 사용: scripts/capture-demo-screens.sh [ADB_SERIAL] [OUT_DIR]
-#       ONLY=block-editor scripts/capture-demo-screens.sh   # 블록 편집 정지컷·GIF만 다시 만든다
+#       ONLY=block-editor scripts/capture-demo-screens.sh    # 블록 편집 정지컷·GIF만 다시 만든다
+#       ONLY=code-controls scripts/capture-demo-screens.sh   # 06과 Mermaid 컨트롤·받는 중 정지컷 11~13만 다시 만든다
 set -euo pipefail
 
 SERIAL="${1:-${ANDROID_SERIAL:-emulator-5554}}"
@@ -36,12 +38,33 @@ GIF_FPS="${GIF_FPS:-8}"
 SSE_SECONDS="${SSE_SECONDS:-9}"
 ONLY="${ONLY:-all}"
 case "$ONLY" in
-  all | block-editor) ;;
-  *) echo "ONLY는 all 또는 block-editor입니다: $ONLY" >&2; exit 2 ;;
+  all | block-editor | code-controls) ;;
+  *) echo "ONLY는 all, block-editor, code-controls 중 하나입니다: $ONLY" >&2; exit 2 ;;
 esac
 
 mkdir -p "$OUT" "$WORK"
 adb() { "$ADB" -s "$SERIAL" "$@"; }
+
+# 상태 표시줄을 고정한다(10:00, 배터리 100% 충전, 와이파이·셀룰러 최고 단계).
+# 에뮬레이터 망 상태에 따라 와이파이 "!"가 찍혀 재촬영본끼리 달라지던 것을 막는다.
+# android-37.1 SystemUI demo 모드는 셀룰러 datatype 값을 무시해 "3G" 표시는 숨기지 못한다.
+SYSUI_DEMO_ALLOWED_BEFORE="$(adb shell settings get global sysui_demo_allowed | tr -d '\r')"
+sysui_demo() { adb shell am broadcast -a com.android.systemui.demo -e command "$@" >/dev/null; }
+restore_status_bar() {
+  sysui_demo exit || true
+  if [ "$SYSUI_DEMO_ALLOWED_BEFORE" = null ]; then
+    adb shell settings delete global sysui_demo_allowed >/dev/null || true
+  else
+    adb shell settings put global sysui_demo_allowed "$SYSUI_DEMO_ALLOWED_BEFORE" || true
+  fi
+}
+trap restore_status_bar EXIT
+adb shell settings put global sysui_demo_allowed 1
+sysui_demo enter
+sysui_demo clock -e hhmm 1000
+sysui_demo battery -e level 100 -e plugged true
+sysui_demo network -e wifi show -e level 4 -e fully true
+sysui_demo network -e mobile show -e level 4 -e fully true
 
 launch() { # <Activity 짧은 이름> [am start 추가 인자...]
   local activity="$1"; shift
@@ -107,6 +130,27 @@ tap_center() { # <x1> <y1> <x2> <y2>
   adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
 }
 
+code_control_stills() { # 06과 Compose Mermaid 블록의 미리 보기·코드 모드, 받는 중 코드 블록 정지컷
+  local preview header_top target_top drag_y
+  launch ShowcaseActivity --es section code --es renderer compose; shot 06-code-compose.png
+  # Mermaid 헤더를 렌더러 선택 줄 바로 아래로 올려 헤더 버튼과 본문을 함께 크게 담는다.
+  # 헤더의 언어 라벨 쪽을 천천히 끌어 fling 없이 그만큼만 스크롤한다 (터치 slop만큼 덜 움직인다).
+  ui_dump
+  preview="$(ui_bounds "미리 보기")"
+  read -r _ header_top _ _ <<<"$preview"
+  read -r _ _ _ target_top <<<"$(ui_bounds Compose)"
+  target_top=$((target_top + 40))
+  drag_y=$((header_top + 60))
+  adb shell input swipe 200 "$drag_y" 200 $((drag_y - header_top + target_top)) 1500
+  sleep 1.5
+  shot 11-diagram-preview-compose.png
+  ui_dump; tap_center $(ui_bounds 코드); sleep 1.5
+  shot 12-diagram-source-compose.png
+  # 첫 Mermaid 펜스 안쪽에서 자른 원문 + 스트리밍 옵션: 닫는 펜스를 받기 전의 받는 중 코드 블록
+  launch ShowcaseActivity --es section code --es renderer compose --ez receiving true
+  shot 13-code-receiving-compose.png
+}
+
 # 도구 모음 메뉴는 편집기 포커스를 지키는 비포커스 팝업이라 uiautomator 덤프에 나오지 않는다.
 # 팝업 창 frame을 dumpsys에서 읽고, 위아래 8dp 여백을 뺀 높이를 항목 수로 나눠 행을 고른다.
 BLOCK_KINDS=(문단 "제목 1" "제목 2" "제목 3" 목록 번호 "할 일" 인용 코드 수식)   # demo BlockEditorActions.kt의 BLOCK_KINDS 순서
@@ -157,7 +201,7 @@ if [ "$ONLY" = all ]; then
   launch ShowcaseActivity --es renderer view;              shot 02-showcase-view.png
   launch ComposeChatActivity;  shot 03-chat-compose.png
   launch ViewChatActivity;  shot 04-chat-view.png
-  launch ShowcaseActivity --es section code --es renderer compose; shot 06-code-compose.png
+  code_control_stills
   launch ShowcaseActivity --es section code --es renderer view;    shot 07-code-view.png
   launch SseStreamingActivity;                             shot 08-sse-idle.png
   fi
@@ -165,6 +209,13 @@ if [ "$ONLY" = all ]; then
   echo "[2/3] SSE 스트리밍 GIF (${SSE_SECONDS}s)"
   SETTLE_SECONDS="${SSE_SETTLE_SECONDS:-0.5}" launch SseStreamingActivity --ez autoplay true   # 스트림 시작 장면부터 담는다
   record_gif 05-sse-streaming.gif "$SSE_SECONDS"
+fi
+
+if [ "$ONLY" = code-controls ]; then
+  echo "[code-controls] 코드 블록 확장 정지컷 (기기 $SERIAL -> $OUT)"
+  code_control_stills
+  adb shell am force-stop "$PKG" >/dev/null
+  exit 0
 fi
 
 echo "[3/3] 블록 편집 정지컷·GIF (기기 $SERIAL -> $OUT)"

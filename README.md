@@ -34,6 +34,7 @@ WebView 없이 네이티브로 렌더한다. Jetpack Compose는 `RichMarkdown()`
 `demo/` 앱의 실제 화면이다. iOS 데모와 목록 구성·말풍선·색상·여백을 맞추고,
 탐색과 옵션 선택에는 Android 기본 UI를 사용한다.
 넓은 화면에서는 본문을 최대 720dp로 제한해 가운데 배치한다.
+코드 블록 확장 정지컷(06·11~13)은 `ONLY=code-controls scripts/capture-demo-screens.sh <ADB_SERIAL>`로 다시 만든다.
 
 | AI 챗봇 · Compose | AI 챗봇 · View |
 |---|---|
@@ -42,8 +43,18 @@ WebView 없이 네이티브로 렌더한다. Jetpack Compose는 `RichMarkdown()`
 
 | 코드 블록 확장 · Compose | 코드 블록 확장 · View |
 |---|---|
-| <img src="docs/screenshots/06-code-compose.png" alt="Compose 렌더러의 검색 파이프라인 Mermaid 다이어그램" width="260"> | <img src="docs/screenshots/07-code-view.png" alt="View 렌더러의 같은 검색 파이프라인 다이어그램" width="260"> |
+| <img src="docs/screenshots/06-code-compose.png" alt="Compose 렌더러의 검색 파이프라인 Mermaid 다이어그램. mermaid 헤더 오른쪽에 복사·코드·미리 보기 버튼이 있고 미리 보기가 선택돼 있다" width="260"> | <img src="docs/screenshots/07-code-view.png" alt="View 렌더러의 같은 검색 파이프라인 다이어그램" width="260"> |
 | 홈에서 코드 확장 예제로 바로 진입한다. 수식·Mermaid·여러 언어의 코드를 한 문서에서 확인한다. | 상단에서 렌더러를 전환한다. 옵션 메뉴에서 Prism, Mermaid, 다크 모드를 각각 조절한다. |
+
+| Mermaid 블록 조작 · 미리 보기 | Mermaid 블록 조작 · 코드 |
+|---|---|
+| <img src="docs/screenshots/11-diagram-preview-compose.png" alt="Compose 렌더러의 mermaid 블록 헤더 오른쪽에 복사·코드·미리 보기 버튼 세 개가 있고, 선택 표시가 된 미리 보기 버튼 아래에 flowchart 다이어그램이 그려진 화면" width="260"> | <img src="docs/screenshots/12-diagram-source-compose.png" alt="같은 mermaid 블록에서 코드 버튼에 선택 표시가 옮겨 가고, 다이어그램 자리에 flowchart TD로 시작하는 Mermaid 원문이 monospace로 표시된 화면" width="260"> |
+| `showsDiagramControls`를 켠 Compose 다이어그램 블록. 처음에는 미리 보기가 선택돼 다이어그램을 보여 준다. | 코드 버튼을 누르면 같은 자리에 받은 원문이 보이고 선택 표시가 옮겨 간다. 미리 보기 버튼으로 다이어그램에 돌아온다. |
+
+| 받는 중인 코드 블록 (스트리밍) |
+|---|
+| <img src="docs/screenshots/13-code-receiving-compose.png" alt="스트리밍이 첫 mermaid 펜스 안쪽까지만 도착한 상태에서, 닫는 펜스가 없는 mermaid 블록이 다이어그램 대신 flowchart TD부터 받은 줄까지의 원문으로 표시되고 헤더에는 복사 버튼만 있는 화면" width="260"> |
+| 데모를 `--es section code --ez receiving true`로 열어 첫 ` ```mermaid ` 펜스가 닫히기 전에서 자른 원문을 `RichMarkdownStreamingOptions.Default`로 그린다. 받는 중인 블록은 다이어그램·하이라이트 없이 원문으로 보인다. |
 
 | 전체 샘플 · Compose | 전체 샘플 · View |
 |---|---|
@@ -119,13 +130,39 @@ fun MessageBubble(markdown: String) {
 | `dollarMath` | `LatexDollarMathOptions.None`(기본) / `Single`(`$…$`, `$$…$$` 블록) / `Single + InlineDouble`(문장 안 `$$…$$`) |
 | `theme` | `RichMarkdownTheme` — 본문·코드 글꼴, 요소별 색, 수식 크기·색·정렬을 설정한다 |
 | `streaming` | `RichMarkdownStreamingOptions?` — 스트리밍 중인 메시지에만 건다. 끝나면 `null` |
-| `codeBlocks` | `RichMarkdownCodeBlockOptions(highlighter, diagram)` — opt-in 모듈 주입. 기본 `None` |
+| `codeBlocks` | `RichMarkdownCodeBlockOptions(highlighter, diagram, showsDiagramControls)` — opt-in 모듈 주입. 기본 `None` |
 | `isDarkTheme` | 기본 `isSystemInDarkTheme()` |
 | `onOpenLink` | `null`이면 `LocalUriHandler`. 허용 scheme은 `https`·`http`·`mailto`만 |
+| `presentingBlocks` | 최상위 블록마다 조작 UI·레이아웃을 덧붙인다. 아래 «블록 표시 확장». 기본 `null` |
 
 본문은 `SelectionContainer`로 감싸 시스템 텍스트 선택을 그대로 쓴다.
 메시지 목록의 세로 스크롤·virtualization은 소비 앱 몫이다(`LazyColumn`). 뷰는 주어진 폭을 채우므로
 넓은 화면에서는 소비 앱이 읽기 폭(예: 720dp)을 제한한다 — `demo/`의 `ShowcaseActivity` 참고.
+
+**블록 표시 확장.** `presentingBlocks`는 최상위 블록 하나하나를 앱이 감싸게 한다. 블록을 다시 파싱하지 않고
+블록 정보(`info`)와 블록을 그리는 컴포저블(`block`)을 함께 넘긴다. `block()`을 호출해야 블록이 그려진다.
+Compose 전용이며 `null`(기본)이면 기존 경로 그대로 그린다.
+
+```kotlin
+RichMarkdown(
+    markdown = message,
+    presentingBlocks = { info, block ->
+        Column {
+            block()
+            info.codeSource?.let { code -> TextButton(onClick = { copy(code) }) { Text("코드만 복사") } }
+        }
+    },
+)
+```
+
+| `RichMarkdownBlockInfo` | 설명 |
+|---|---|
+| `index` | 문서 안 최상위 블록 순서(0부터) |
+| `isLast` | 마지막 최상위 블록인가. 스트리밍 중에는 아직 자라는 블록이다 |
+| `sourceRangeUtf16` | 블록 원문의 UTF-16 범위(`IntRange?`, Kotlin `String` 인덱스). 입력 제한을 거친 원문 기준이며 위치를 모르면 `null` |
+| `kind` | `Kind.Text`, `Kind.Code(language, fence)`, `Kind.Table(columns, rows)`, `Kind.Math`. `fence`는 `Open`·`Closed`·`Indented` |
+| `source` | `sourceRangeUtf16`가 가리키는 블록 원문. 범위가 없으면 빈 문자열 |
+| `codeSource` | 코드 블록 본문을 받은 그대로(줄 끝·들여쓰기 유지). 코드 블록이 아니면 `null` |
 
 ### View
 
@@ -175,6 +212,14 @@ RichMarkdown(markdown = text, streaming = if (isStreaming) RichMarkdownStreaming
 유지한 채 새 블록만 붙는다. `RichMarkdownStreamingOptions`는 마지막 문단 끝 12 grapheme 페이드와
 미닫힘 `**`·백틱·`\(`(·`$`) opener 숨김을 켠다 — 파싱 결과는 바꾸지 않는다.
 
+**받는 중인 코드 블록은 원문으로 그린다.** 코드 블록의 펜스가 아직 열려 있고(닫는 ` ``` `가 오지 않음) 그 블록에
+스트리밍 꼬리 문맥이 내려왔으면 받는 중으로 본다. 받는 중인 블록은 다이어그램 렌더러와 하이라이터를 쓰지 않고
+plain 원문을 그리며, 헤더의 언어 라벨과 복사 버튼은 남는다. 본문이 tick마다 바뀌는 동안 Mermaid WebView를
+다시 만들거나 색을 다시 계산하지 않기 위해서다. 펜스가 닫히거나 스트림이 끝나 `streaming = null`이 되면
+다이어그램·하이라이트로 바뀐다. 스트리밍 옵션 없이 그린 정적 문서의 닫히지 않은 펜스는 지금처럼
+다이어그램·하이라이트를 쓴다. Compose(`RichMarkdown`)와 View(`RichMarkdownView`)가 같은 규칙을 쓰고,
+iOS SwiftUI·UIKit도 같다. [스크린샷](#스크린샷)의 «받는 중인 코드 블록»이 이 상태다.
+
 ### 코드 블록 확장 (opt-in)
 
 ```kotlin
@@ -188,6 +233,20 @@ RichMarkdown(markdown = message, codeBlocks = codeBlocks)
 하이라이터는 iOS와 같은 Prism 1.30.0 문법 18종을 QuickJS에서 실행하고 역할 7종(`theme.syntax`)으로 색을 입힌다.
 미지원 언어·실패는 plain 코드 블록으로 되돌린다. ` ```mermaid ` 블록은 공식 Mermaid 11.17.2를 WebView에서
 그린다 — 원문 20,000바이트·edge 200·높이 4,032dp 한계와 실패 시 "오류 한 줄 + 원문" 표시는 iOS와 같다.
+
+**다이어그램 블록 조작 버튼 (Compose 전용).** `showsDiagramControls = true`이면 Compose 다이어그램 블록 헤더에
+원문 복사·코드·미리 보기 버튼 세 개가 생긴다. 기본값은 꺼짐이고, 켰을 때 처음 모드는 미리 보기(다이어그램)다.
+코드 버튼은 같은 자리에 원문을, 미리 보기 버튼은 다이어그램을 보여 주며 선택한 버튼은 접근성 서비스에
+선택 상태로 알린다. View 렌더러(`RichMarkdownView`)는 이 값을 쓰지 않고 지금처럼 복사 버튼만 둔다(iOS는 SwiftUI에만 있다).
+받는 중인 블록(«스트리밍» 절)은 다이어그램이 아니라서 버튼이 나오지 않는다.
+
+```kotlin
+val codeBlocks = RichMarkdownCodeBlockOptions(
+    highlighter = PrismHighlighter.shared(context),
+    diagram = MermaidDiagramRenderer.shared,
+    showsDiagramControls = true,
+)
+```
 
 ### 블록 편집기 (opt-in)
 
@@ -284,7 +343,7 @@ publish()
 |---|---|
 | `ComposeChatActivity` · `ViewChatActivity` | 같은 대화를 두 렌더러로 재생. 달러 수식·케이스 라벨 토글 |
 | `SseStreamingActivity` | 로컬 시뮬레이션(5/20/60Hz) 또는 실제 SSE 엔드포인트 |
-| `ShowcaseActivity` | 전체 샘플 문서. 렌더러·Prism·Mermaid·다크 모드 전환 |
+| `ShowcaseActivity` | 전체 샘플 문서. 렌더러·Prism·Mermaid·다크 모드 전환. Compose는 Mermaid 블록 조작 버튼을 켠다. `--es section code --ez receiving true`로 열면 첫 Mermaid 펜스가 닫히기 전의 받는 중 상태를 두 렌더러로 본다 |
 | `BlockEditorActivity` | 블록 편집기. 키보드 위 도구 모음(블록 추가·종류 바꾸기·서식·들여쓰기·실행 취소·더보기·완료), `$` 수식 파싱·내보낸 Markdown 보기 |
 
 ---
@@ -518,6 +577,11 @@ paragraph 전체를 감싼 `$$ ... $$`는 여전히 block이다.
 | 0.3.0 | 0.9.1 | opt-in 블록 편집기(`RichMarkdownBlockEditor` 대응) 추가. 블록 모델·Markdown 계약 동일 |
 | 0.2.0 | 0.9.0 | 최신 요청 게시·입력 보호·Mermaid 수명 개선 |
 | 0.1.0 | 0.8.0 | 수식 문법·fail-open·스트리밍 규칙 동일. 수식 서체는 KaTeX 단일 |
+
+다음 버전에 들어갈 블록 표시 API의 이름 대응: iOS `.presentingBlocks { info, block in … }` 수식어는 Compose
+`RichMarkdown(presentingBlocks = …)` 매개변수, iOS `RichMarkdownBlockInfo.sourceRangeUTF8`(UTF-8)은 Android
+`sourceRangeUtf16`(UTF-16, Kotlin `String` 인덱스)에 대응한다. `showsDiagramControls`는 iOS SwiftUI와 Android Compose에만
+있고, 받는 중인 코드 블록 규칙은 네 렌더러가 같다.
 
 ## 빌드와 테스트
 
