@@ -377,6 +377,12 @@ object SampleMarkdown {
         ```
     """.trimIndent()
 
+    /**
+     * [codeBlockExtensions]를 첫 Mermaid 펜스 안쪽, 닫는 펜스가 오기 전에서 자른 원문.
+     * 스트리밍 옵션과 함께 그리면 마지막 블록이 받는 중인 열린 펜스라 다이어그램 대신 원문이 보인다.
+     */
+    val codeBlockExtensionsReceiving: String = codeBlockExtensions.substringBefore("    K --> A")
+
     /** iOS `SSEDemo.swift` `SSEDemoFixtures.answer` — 스트리밍 재생·SSE 로컬 시뮬레이션 본문. */
     val streamingAnswer: String = """
         ## 정규분포의 넓이

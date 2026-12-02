@@ -85,6 +85,10 @@ class DemoAccessibilityTest {
         Screen("코드 블록 확장", ShowcaseActivity::class.java, marker = "코드 블록 확장") {
             putExtra(ShowcaseActivity.EXTRA_SECTION, "code")
         },
+        Screen("코드 블록 확장 (받는 중)", ShowcaseActivity::class.java, marker = "코드 블록 확장 · 받는 중") {
+            putExtra(ShowcaseActivity.EXTRA_SECTION, "code")
+            putExtra(ShowcaseActivity.EXTRA_RECEIVING, true)
+        },
         Screen("AI 챗봇 (Compose)", ComposeChatActivity::class.java, marker = "AI 챗봇"),
         Screen("AI 챗봇 (View)", ViewChatActivity::class.java, marker = "AI 챗봇"),
         Screen("SSE 실시간 렌더링", SseStreamingActivity::class.java, marker = "SSE 실시간 렌더링", ready = "완료 ([DONE])") {

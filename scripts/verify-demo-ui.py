@@ -34,7 +34,14 @@ def adb(*args):
 
 
 def screen(name):
-    adb("shell", "uiautomator", "dump", "/sdcard/richmarkdown-ui.xml")
+    # 화면 전환 중에는 덤프가 "null root node"로 실패하고 이전 덤프 파일이 남는다. 새 덤프가 나올 때까지 다시 받는다.
+    for _ in range(20):
+        adb("shell", "rm", "-f", "/sdcard/richmarkdown-ui.xml")
+        if b"dumped to" in adb("shell", "uiautomator", "dump", "/sdcard/richmarkdown-ui.xml"):
+            break
+        time.sleep(0.5)
+    else:
+        raise AssertionError("화면 덤프 실패: " + name)
     data = adb("shell", "cat", "/sdcard/richmarkdown-ui.xml")
     (OUTPUT / (name + ".xml")).write_bytes(data)
     (OUTPUT / (name + ".png")).write_bytes(adb("exec-out", "screencap", "-p"))
@@ -56,9 +63,23 @@ def tap(tree, label):
     time.sleep(0.3)
 
 
-def launch(activity):
+def is_selected(tree, label):
+    """Compose selectable은 선택 상태를 라벨 노드의 클릭 가능한 부모에 checked로 싣는다."""
+    node = find(tree, label)
+    parents = {child: parent for parent in tree.iter("node") for child in parent}
+    while node is not None and node.get("clickable") != "true":
+        node = parents.get(node)
+    assert node is not None, "클릭 가능한 항목 없음: " + label
+    return "true" in (node.get("checked"), node.get("selected"))
+
+
+def has_text_starting(tree, prefix):
+    return any((node.get("text") or "").startswith(prefix) for node in tree.iter("node"))
+
+
+def launch(activity, *extras):
     adb("shell", "am", "force-stop", PACKAGE)
-    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/." + activity)
+    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/." + activity, *extras)
 
 
 launch("MainActivity")
@@ -97,6 +118,18 @@ launch("MainActivity")
 tap(screen("home-code"), "코드 블록 확장 (Mermaid · Prism)")
 code = screen("code-compose")
 find(code, "검색 파이프라인")
+# Compose Mermaid 블록 헤더: 복사·코드·미리 보기 버튼, 기본은 미리 보기(다이어그램).
+for label in ["코드 복사", "코드", "미리 보기"]:
+    find(code, label)
+assert is_selected(code, "미리 보기") and not is_selected(code, "코드"), "다이어그램 블록의 기본 모드가 미리 보기가 아님"
+assert not has_text_starting(code, "flowchart TD"), "미리 보기 모드에 Mermaid 원문 표시"
+tap(code, "코드")
+code = screen("code-compose-source")
+assert is_selected(code, "코드") and not is_selected(code, "미리 보기"), "코드 버튼 선택 표시 없음"
+assert has_text_starting(code, "flowchart TD"), "코드 모드에서 Mermaid 원문 미표시"
+tap(code, "미리 보기")
+code = screen("code-compose-preview")
+assert not has_text_starting(code, "flowchart TD"), "미리 보기로 돌아온 뒤 Mermaid 원문 표시"
 tap(code, "View")
 code = screen("code-view")
 find(code, "검색 파이프라인")
@@ -107,6 +140,17 @@ for label in ["신택스 하이라이팅 (Prism)", "Mermaid 다이어그램", "�
 tap(options, "다크 모드")
 adb("shell", "input", "keyevent", "4")
 find(screen("code-dark"), "검색 파이프라인")
+
+# 받는 중(열린 Mermaid 펜스 + 스트리밍 tail)은 두 렌더러 모두 다이어그램·컨트롤 없이 원문을 그린다.
+launch("ShowcaseActivity", "--es", "section", "code", "--ez", "receiving", "true")
+time.sleep(1)
+receiving = screen("code-receiving-compose")
+find(receiving, "코드 블록 확장 · 받는 중")
+assert has_text_starting(receiving, "flowchart TD"), "Compose 받는 중 블록의 원문 미표시"
+assert not any(n.get("content-desc") == "미리 보기" for n in receiving.iter("node")), "받는 중 블록에 다이어그램 컨트롤 표시"
+tap(receiving, "View")
+time.sleep(1)
+assert has_text_starting(screen("code-receiving-view"), "flowchart TD"), "View 받는 중 블록의 원문 미표시"
 
 launch("SseStreamingActivity")
 sse = screen("sse-idle")
@@ -158,5 +202,5 @@ editor = screen("block-editor-markdown")
 assert any(n.get("text", "").startswith("# 회의 노트 **Phase3**") for n in editor.iter("node")), "굵게가 내보낸 Markdown에 없음"
 tap(editor, "키보드 닫기")
 print(json.dumps({"result": "passed", "checks": ["home", "chat-order", "chat-replay-bottom", "labels", "back",
-    "native-chat-restart", "code-renderers", "dark", "sse-speed-stop-restart-complete", "block-editor-type-bold-export"],
+    "native-chat-restart", "code-renderers", "diagram-controls", "dark", "receiving-code-block", "sse-speed-stop-restart-complete", "block-editor-type-bold-export"],
     "evidence": str(OUTPUT)}, ensure_ascii=False))
