@@ -9,6 +9,16 @@ semver다. `0.x`에서는 minor 버전에서도 공개 API가 바뀔 수 있다.
 
 - Maven Central 실제 발행(사용자 승인), commonmark-java upstream PR(D3a ③).
 
+## [0.4.2] - 2026-12-04
+
+### 추가
+
+- `RichMarkdownTheme.linkBadge`와 `RichMarkdownLinkBadge`. 호스트가 일치하는 링크를 Compose와 View에서 둥근 배지로 표시한다. 배지와 일반 링크는 기존 링크 열기 경로를 사용한다.
+
+### 변경
+
+- SSE 데모에서 사용자가 답변을 스크롤하면 자동 추적을 멈춘다. 답변 하단으로 이동하는 버튼과 읽는 위치를 확인하는 회귀 검사를 추가했다.
+
 ## [0.4.1] - 2026-12-02
 
 블록 표시 확장 릴리스다. 소비 앱이 최상위 블록마다 조작 UI를 덧붙일 수 있게 하고, 받는 중인 코드 블록과 문단 중간 표시 수식의 표시를 iOS 0.10.1과 맞췄다.
@@ -183,7 +193,8 @@ semver다. `0.x`에서는 minor 버전에서도 공개 API가 바뀔 수 있다.
   parse 전에는 4 KiB 원문과 1–1024 px 폰트만 검사하고, parse 후 실제 layout 크기로
   각 변 8192 px·4,194,304 pixel을 raster·벡터 공통 경계에서 제한한다.
 
-[Unreleased]: https://github.com/Jimmy-Jung/RichMarkdown-Android/compare/0.4.1...HEAD
+[Unreleased]: https://github.com/Jimmy-Jung/RichMarkdown-Android/compare/0.4.2...HEAD
+[0.4.2]: https://github.com/Jimmy-Jung/RichMarkdown-Android/releases/tag/0.4.2
 [0.4.1]: https://github.com/Jimmy-Jung/RichMarkdown-Android/releases/tag/0.4.1
 [0.4.0]: https://github.com/Jimmy-Jung/RichMarkdown-Android/releases/tag/0.4.0
 [0.3.0]: https://github.com/Jimmy-Jung/RichMarkdown-Android/releases/tag/0.3.0
