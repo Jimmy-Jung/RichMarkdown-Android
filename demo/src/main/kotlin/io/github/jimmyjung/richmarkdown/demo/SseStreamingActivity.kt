@@ -32,7 +32,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -54,6 +56,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -69,6 +79,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -252,14 +263,33 @@ private fun SseScreen(autoplay: Boolean) {
     var rateHz by rememberSaveable { mutableStateOf(20) }
     val codeBlocks = remember { demoCodeBlocks(context) }
     val scrollState = rememberScrollState()
+    var followsLatest by remember { mutableStateOf(false) }
+    val manualScroll = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && consumed.y != 0f) followsLatest = false
+                return Offset.Zero
+            }
+        }
+    }
 
-    // 콘텐츠가 자라 maxValue가 바뀔 때마다 바닥으로. 갱신은 버퍼가 10Hz로 합쳐 주므로 스크롤 레이아웃을 포화시키지 않는다.
-    // maxValue를 컴포지션에서 읽지 않는다(snapshotFlow) — 읽으면 바뀔 때마다 화면 전체가 재구성된다.
-    LaunchedEffect(scrollState) {
-        snapshotFlow { scrollState.maxValue }.collect { max -> if (controller.isStreaming) scrollState.scrollTo(max) }
+    fun startStream() {
+        followsLatest = true
+        controller.start(url, rateHz)
+    }
+
+    // SSE 조각 수신과 Markdown 레이아웃 갱신은 서로 다른 시점이다. 새로 측정된 하단을 따라간다.
+    LaunchedEffect(scrollState, followsLatest) {
+        if (followsLatest) {
+            snapshotFlow { scrollState.maxValue }.collectLatest { bottom ->
+                if (followsLatest && bottom != Int.MAX_VALUE && scrollState.value < bottom) {
+                    scrollState.scrollTo(bottom)
+                }
+            }
+        }
     }
     DisposableEffect(Unit) { onDispose { controller.stop() } }
-    LaunchedEffect(autoplay) { if (autoplay) controller.start(url, rateHz) }
+    LaunchedEffect(autoplay) { if (autoplay) startStream() }
 
     Scaffold(topBar = { DemoTopAppBar(stringResource(R.string.title_sse)) }) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().imePadding()) {
@@ -268,6 +298,7 @@ private fun SseScreen(autoplay: Boolean) {
                     Modifier
                         .widthIn(max = ReadableWidth + 32.dp)
                         .fillMaxWidth()
+                        .nestedScroll(manualScroll)
                         .verticalScroll(scrollState)
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -317,6 +348,17 @@ private fun SseScreen(autoplay: Boolean) {
                         }
                     }
                 }
+                if (!followsLatest && scrollState.canScrollForward) {
+                    FilledTonalIconButton(
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                        onClick = {
+                            val bottom = scrollState.maxValue
+                            scope.launch { scrollState.animateScrollTo(bottom) }
+                        },
+                    ) {
+                        Icon(SseScrollDownIcon, contentDescription = "답변 하단으로 이동")
+                    }
+                }
             }
             HorizontalDivider()
             Surface(color = MaterialTheme.colorScheme.surface) {
@@ -330,7 +372,7 @@ private fun SseScreen(autoplay: Boolean) {
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Button(onClick = {
-                                if (controller.isStreaming) controller.stop() else controller.start(url, rateHz)
+                                if (controller.isStreaming) controller.stop() else startStream()
                             }) {
                                 Text(if (controller.isStreaming) "중지" else "시작")
                             }
@@ -369,3 +411,13 @@ private fun SseScreen(autoplay: Boolean) {
         }
     }
 }
+
+private val SseScrollDownIcon = ImageVector.Builder("SseScrollDown", 24.dp, 24.dp, 24f, 24f).apply {
+    path(stroke = SolidColor(Color.Black), strokeLineWidth = 2f) {
+        moveTo(12f, 5f)
+        lineTo(12f, 19f)
+        moveTo(6f, 13f)
+        lineTo(12f, 19f)
+        lineTo(18f, 13f)
+    }
+}.build()

@@ -167,8 +167,44 @@ rate_nodes = [node for node in sse.iter("node")
               if any(child.get("text") in ["5Hz", "20Hz", "60Hz"] for child in node)]
 assert len(rate_nodes) == 3, "속도 선택 버튼을 찾지 못함"
 assert all(node.get("enabled") == "false" for node in rate_nodes), "스트리밍 중 속도 변경 가능"
+
+jump_label = "답변 하단으로 이동"
+for _ in range(15):
+    sse = screen("sse-following")
+    if has_text_starting(sse, "Kotlin으로는 이렇게 계산합니다."):
+        break
+else:
+    raise AssertionError("스트리밍 중 새로 렌더링된 본문이 보이지 않음")
+assert not any(n.get("content-desc") == jump_label for n in sse.iter("node")), "자동 추적 중 하단 버튼 표시"
+
+def bounds(node):
+    return tuple(map(int, re.findall(r"\d+", node.get("bounds"))))
+
+def scroll_to_earlier_answer(tree):
+    scrollables = (bounds(n) for n in tree.iter("node") if n.get("scrollable") == "true")
+    x1, y1, x2, y2 = max(scrollables, key=lambda rect: rect[3] - rect[1])
+    x = str((x1 + x2) // 2)
+    adb("shell", "input", "swipe", x, str(y1 + (y2 - y1) // 4), x, str(y1 + (y2 - y1) * 3 // 4), "350")
+
+for _ in range(3):
+    scroll_to_earlier_answer(sse)
+    sse = screen("sse-reading")
+    if has_text_starting(sse, "정규분포의 넓이"):
+        break
+find(sse, jump_label)
+heading = "정규분포의 넓이"
+reading_position = bounds(find(sse, heading))
+counter = next(n.get("text") for n in sse.iter("node") if re.match(r"\d+ 청크", n.get("text", "")))
+sse = screen("sse-reading-with-new-chunks")
+new_counter = next(n.get("text") for n in sse.iter("node") if re.match(r"\d+ 청크", n.get("text", "")))
+assert new_counter != counter, "수동 스크롤 후 새 조각 미수신"
+assert bounds(find(sse, heading)) == reading_position, "새 조각 수신 후 사용자의 스크롤 위치가 바뀜"
+find(sse, "중지")
 tap(sse, "중지")
 sse = screen("sse-stopped")
+tap(sse, jump_label)
+sse = screen("sse-jumped-to-bottom")
+assert not any(n.get("content-desc") == jump_label for n in sse.iter("node")), "하단 도착 후 이동 버튼이 남음"
 tap(sse, "60Hz")
 sse = screen("sse-fast")
 tap(sse, "시작")
@@ -202,5 +238,6 @@ editor = screen("block-editor-markdown")
 assert any(n.get("text", "").startswith("# 회의 노트 **Phase3**") for n in editor.iter("node")), "굵게가 내보낸 Markdown에 없음"
 tap(editor, "키보드 닫기")
 print(json.dumps({"result": "passed", "checks": ["home", "chat-order", "chat-replay-bottom", "labels", "back",
-    "native-chat-restart", "code-renderers", "diagram-controls", "dark", "receiving-code-block", "sse-speed-stop-restart-complete", "block-editor-type-bold-export"],
+    "native-chat-restart", "code-renderers", "diagram-controls", "dark", "receiving-code-block", "sse-speed-stop-restart-complete",
+    "sse-follow-pause-jump", "block-editor-type-bold-export"],
     "evidence": str(OUTPUT)}, ensure_ascii=False))
