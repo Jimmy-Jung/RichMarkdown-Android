@@ -3,6 +3,8 @@
 
 package io.github.jimmyjung.richmarkdown
 
+import android.net.Uri
+
 /**
  * 블록 수식의 가로 정렬. 콘텐츠가 가용 폭보다 좁을 때만 의미가 있고, 넓으면 가로 스크롤한다.
  * iOS `LatexEquationAlignment`.
@@ -60,6 +62,8 @@ data class RichMarkdownTheme(
     val codeLabelFont: RichMarkdownFont = RichMarkdownFont(design = RichMarkdownFont.Design.Monospaced, relativeTo = RichMarkdownTextStyle.Caption),
     /** 블록 수식 정렬. 기본 leading (콘텐츠가 좁을 때만 의미). */
     val equationAlignment: LatexEquationAlignment = LatexEquationAlignment.Leading,
+    /** 지정한 호스트의 링크를 둥근 배지로 표시한다. 기본값은 밑줄 링크다. */
+    val linkBadge: RichMarkdownLinkBadge? = null,
 ) {
     /** 헤딩 레벨별 폰트. 4단계 이하는 모두 [heading4Font]다. */
     fun headingFont(level: Int): RichMarkdownFont = when (level) {
@@ -72,6 +76,28 @@ data class RichMarkdownTheme(
     companion object {
         val Default: RichMarkdownTheme = RichMarkdownTheme()
     }
+}
+
+/**
+ * 출처 번호처럼 짧은 링크를 본문 안의 배지로 그리는 규칙.
+ * 호스트는 대소문자를 구분하지 않고 전체 이름을 비교한다. 배지를 눌러도 기존 링크 열기 경로를 사용한다.
+ * Compose에서는 배지가 든 텍스트의 선택을 끈다. [RichMarkdownView]에서는 선택할 수 있다.
+ */
+data class RichMarkdownLinkBadge(
+    val hosts: Set<String>,
+    val background: RichMarkdownColor,
+    val foreground: RichMarkdownColor,
+    val font: RichMarkdownFont = RichMarkdownFont(
+        relativeTo = RichMarkdownTextStyle.Caption,
+        weight = RichMarkdownFontWeight.Semibold,
+    ),
+) {
+    fun matches(uri: Uri): Boolean {
+        val host = uri.host ?: return false
+        return hosts.any { it.equals(host, ignoreCase = true) }
+    }
+
+    internal fun paddedLabel(label: String): String = "\u2002$label\u2002"
 }
 
 /**

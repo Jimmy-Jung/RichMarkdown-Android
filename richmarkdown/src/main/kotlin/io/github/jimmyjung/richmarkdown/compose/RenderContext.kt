@@ -10,6 +10,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.Typeface
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.sp
 import io.github.jimmyjung.richmarkdown.RenderedMath
 import io.github.jimmyjung.richmarkdown.RichMarkdownCodeBlockOptions
@@ -49,6 +50,11 @@ internal class ResolvedTheme(val theme: RichMarkdownTheme, val isDark: Boolean) 
         fontWeight = code.fontWeight,
         fontFamily = code.fontFamily,
     )
+
+    val linkBadge = theme.linkBadge?.let { badge ->
+        badge.font.toTextStyle(badge.foreground.toColor(isDark)).toSpanStyle()
+            .copy(textDecoration = TextDecoration.None)
+    }
 
     /** 수식 raster 전·실패 시 원문 표시 span (계약 §7: `codeFont`, 색은 본문 색을 그대로 상속). */
     val mathFallback: SpanStyle = inlineCode.copy(color = Color.Unspecified)

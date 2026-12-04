@@ -3,12 +3,14 @@
 
 package io.github.jimmyjung.richmarkdown.compose
 
+import android.graphics.Paint
 import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -19,6 +21,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -43,10 +46,12 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.jimmyjung.richmarkdown.RenderedMath
 import io.github.jimmyjung.richmarkdown.core.InlineContent
 import io.github.jimmyjung.richmarkdown.core.InlineRun
 import io.github.jimmyjung.richmarkdown.core.MathSegment
+import io.github.jimmyjung.richmarkdown.resolveTypeface
 import kotlin.math.max
 import kotlin.math.min
 
@@ -79,20 +84,43 @@ internal fun InlineRunsText(
     val built = remember(displayRuns, styles, ctx.images, ctx.onOpenLink, fadeCount, density) {
         buildInlineText(displayRuns, ctx, fadeCount, density)
     }
+    val badge = styles.theme.linkBadge
+    val badgeMetrics = remember(badge, density, built.badgeRanges.isNotEmpty()) {
+        if (badge == null || built.badgeRanges.isEmpty()) {
+            null
+        } else {
+            Paint().apply {
+                typeface = badge.font.resolveTypeface()
+                textSize = with(density) { badge.font.unscaledSizeSp.sp.toPx() }
+            }.fontMetrics
+        }
+    }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val spokenModifier = built.spokenOverride
         ?.let { spoken -> Modifier.semantics { contentDescription = spoken } }
         ?: Modifier
 
-    BasicText(
-        text = built.text,
-        modifier = modifier
-            .then(spokenModifier)
-            .drawBehind { drawInlineCodeChips(layout, built.codeRanges, styles) },
-        style = if (textAlign == TextAlign.Unspecified) style else style.copy(textAlign = textAlign),
-        onTextLayout = { layout = it },
-        inlineContent = built.inlineContent,
-    )
+    val paragraph: @Composable () -> Unit = {
+        BasicText(
+            text = built.text,
+            modifier = modifier
+                .then(spokenModifier)
+                .drawBehind {
+                    val measured = layout ?: return@drawBehind
+                    if (badge != null && badgeMetrics != null) {
+                        drawInlineChips(
+                            measured, built.badgeRanges, badge.background.toColor(styles.isDark),
+                            badgeMetrics = badgeMetrics,
+                        )
+                    }
+                    drawInlineChips(measured, built.codeRanges, styles.inlineCodeBackground, styles.inlineCodeBorder)
+                },
+            style = if (textAlign == TextAlign.Unspecified) style else style.copy(textAlign = textAlign),
+            onTextLayout = { layout = it },
+            inlineContent = built.inlineContent,
+        )
+    }
+    if (built.badgeRanges.isEmpty()) paragraph() else DisableSelection(content = paragraph)
 }
 
 /** 굵게·기울임·취소선 span. Android는 italic 변형이 없는 서체(한글)에 합성 기울임을 건다 — iOS와 다른 플랫폼 동작. */
@@ -108,6 +136,7 @@ private class InlineTextBuild(
     val inlineContent: Map<String, InlineTextContent>,
     /** 인라인 코드 문자 범위 — 칩 드로잉 대상. */
     val codeRanges: List<IntRange>,
+    val badgeRanges: List<IntRange>,
     /** 수식 있음·링크 없음일 때만 문단 전체를 읽는 합성 라벨. */
     val spokenOverride: String?,
 )
@@ -122,6 +151,7 @@ private fun buildInlineText(
     val styles = ctx.styles
     val inlineContent = LinkedHashMap<String, InlineTextContent>()
     val codeRanges = ArrayList<IntRange>()
+    val badgeRanges = ArrayList<IntRange>()
     var hasMath = false
     var hasLink = false
 
@@ -140,7 +170,7 @@ private fun buildInlineText(
                 }
                 is InlineContent.Link -> {
                     hasLink = true
-                    appendLink(content, run, ctx)
+                    appendLink(content, run, ctx, badgeRanges)
                 }
                 InlineContent.HardBreak -> append('\n')
                 InlineContent.SoftBreak -> append(' ')
@@ -152,7 +182,7 @@ private fun buildInlineText(
         }
     }
     val spoken = if (hasMath && !hasLink) spokenText(runs) else null
-    return InlineTextBuild(text, inlineContent, codeRanges, spoken)
+    return InlineTextBuild(text, inlineContent, codeRanges, badgeRanges, spoken)
 }
 
 private fun AnnotatedString.Builder.appendMath(
@@ -196,17 +226,33 @@ private fun mathInlineContent(rendered: RenderedMath, segment: MathSegment, dens
     }
 }
 
-private fun AnnotatedString.Builder.appendLink(content: InlineContent.Link, run: InlineRun, ctx: RenderContext) {
+private fun AnnotatedString.Builder.appendLink(
+    content: InlineContent.Link,
+    run: InlineRun,
+    ctx: RenderContext,
+    badgeRanges: MutableList<IntRange>,
+) {
     val url = content.destination.toString()
+    val badge = ctx.theme.linkBadge?.takeIf { it.matches(Uri.parse(url)) }
+    val linkStyle = if (badge != null) {
+        checkNotNull(ctx.styles.linkBadge)
+    } else {
+        SpanStyle(color = ctx.styles.linkColor, textDecoration = TextDecoration.Underline)
+    }
     // null이면 Compose가 `LocalUriHandler`로 연다 (계약 §5).
     val listener = ctx.onOpenLink?.let { open -> LinkInteractionListener { open(Uri.parse(url)) } }
     val link = LinkAnnotation.Url(
         url = url,
-        // 대비 기준을 넘는 링크 색 + 밑줄(색 외 구분 수단) — iOS와 같은 규칙.
-        styles = TextLinkStyles(style = SpanStyle(color = ctx.styles.linkColor, textDecoration = TextDecoration.Underline)),
+        styles = TextLinkStyles(style = linkStyle),
         linkInteractionListener = listener,
     )
-    withLink(link) { withStyle(emphasisStyle(run)) { append(content.text) } }
+    if (badge != null) {
+        val start = length
+        withLink(link) { append(badge.paddedLabel(content.text)) }
+        badgeRanges += start until length
+    } else {
+        withLink(link) { withStyle(emphasisStyle(run)) { append(content.text) } }
+    }
 }
 
 /** iOS `accessibilityText(for:)`: 텍스트·코드·"수식: LaTeX"·링크 라벨을 읽기 순서대로 잇는다. */
@@ -223,34 +269,39 @@ private fun spokenText(runs: List<InlineRun>): String = buildString {
 }
 
 /**
- * 인라인 코드 뒤에 둥근 칩(배경 + 테두리)을 그린다. iOS `InlineCodeChipTextRenderer`.
- * 줄바꿈으로 갈라진 코드는 줄마다 하나의 rect다.
- * ponytail: 칩 높이는 줄 박스(line top~bottom)를 쓴다 — `TextLayoutResult`는 run별 폰트 메트릭을 노출하지 않는다.
+ * 인라인 코드 칩과 링크 배지를 줄마다 그린다. 배지 높이는 링크 폰트의 ascent/descent를 따른다.
  */
-private fun DrawScope.drawInlineCodeChips(layout: TextLayoutResult?, ranges: List<IntRange>, styles: ResolvedTheme) {
-    if (layout == null || ranges.isEmpty()) return
-    val outset = CHIP_HORIZONTAL_OUTSET.toPx()
-    val maxRadius = CHIP_CORNER_RADIUS.toPx()
-    val stroke = Stroke(CHIP_BORDER_WIDTH.toPx())
+private fun DrawScope.drawInlineChips(
+    layout: TextLayoutResult,
+    ranges: List<IntRange>,
+    fill: Color,
+    border: Color? = null,
+    badgeMetrics: Paint.FontMetrics? = null,
+) {
+    if (ranges.isEmpty()) return
+    val outset = if (badgeMetrics == null) CHIP_HORIZONTAL_OUTSET.toPx() else 0f
+    val maxRadius = if (badgeMetrics == null) CHIP_CORNER_RADIUS.toPx() else Float.POSITIVE_INFINITY
+    val stroke = border?.let { Stroke(CHIP_BORDER_WIDTH.toPx()) }
     for (range in ranges) {
         val firstLine = layout.getLineForOffset(range.first)
         val lastLine = layout.getLineForOffset(range.last)
         for (line in firstLine..lastLine) {
             val start = max(range.first, layout.getLineStart(line))
-            val end = min(range.last + 1, layout.getLineEnd(line, visibleEnd = true))
+            val end = min(range.last + 1, layout.getLineEnd(line, visibleEnd = badgeMetrics == null))
             if (start >= end) continue
             val first = layout.getBoundingBox(start)
             val last = layout.getBoundingBox(end - 1)
             val left = min(first.left, last.left) - outset
             val right = max(first.right, last.right) + outset
-            val top = layout.getLineTop(line)
-            val bottom = layout.getLineBottom(line)
+            val baseline = layout.getLineBaseline(line)
+            val top = badgeMetrics?.let { baseline + it.ascent } ?: layout.getLineTop(line)
+            val bottom = badgeMetrics?.let { baseline + it.descent } ?: layout.getLineBottom(line)
             if (right <= left || bottom <= top) continue
             val topLeft = Offset(left, top)
             val size = Size(right - left, bottom - top)
             val radius = CornerRadius(min(maxRadius, min(size.width, size.height) / 2))
-            drawRoundRect(styles.inlineCodeBackground, topLeft, size, radius)
-            drawRoundRect(styles.inlineCodeBorder, topLeft, size, radius, style = stroke)
+            drawRoundRect(fill, topLeft, size, radius)
+            if (border != null && stroke != null) drawRoundRect(border, topLeft, size, radius, style = stroke)
         }
     }
 }

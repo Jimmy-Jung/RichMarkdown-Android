@@ -43,6 +43,7 @@ internal class ChipTextView(context: Context) : TextView(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
+        chipPainter.drawLinkBadges(canvas, this)
         chipPainter.draw(canvas, this, chipFill, chipBorder)
         super.onDraw(canvas)
     }

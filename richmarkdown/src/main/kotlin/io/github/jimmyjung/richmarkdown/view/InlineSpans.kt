@@ -3,6 +3,7 @@
 
 package io.github.jimmyjung.richmarkdown.view
 
+import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -20,11 +21,14 @@ import android.text.style.StyleSpan
 import android.text.style.TtsSpan
 import android.view.View
 import io.github.jimmyjung.richmarkdown.RenderedMath
+import io.github.jimmyjung.richmarkdown.RichMarkdownLinkBadge
 import io.github.jimmyjung.richmarkdown.RichMarkdownTheme
 import io.github.jimmyjung.richmarkdown.core.InlineContent
 import io.github.jimmyjung.richmarkdown.core.InternalRichMarkdownApi
 import io.github.jimmyjung.richmarkdown.core.InlineRun
 import io.github.jimmyjung.richmarkdown.core.MathSegment
+import io.github.jimmyjung.richmarkdown.resolveTypeface
+import io.github.jimmyjung.richmarkdown.textSizePx
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -36,6 +40,8 @@ import kotlin.math.roundToInt
  */
 @InternalRichMarkdownApi
 class InlineCodeChipSpan
+
+internal class LinkBadgeSpan(val background: Int, val metrics: Paint.FontMetrics)
 
 /**
  * 서체와 굵기·기울임을 한 span에서 정한다. `TypefaceSpan(Typeface)`는 API 28+라 대신 쓰고,
@@ -98,12 +104,13 @@ private class LinkSpan(
     private val uri: Uri,
     private val color: Int,
     private val open: (Uri) -> Unit,
+    private val underline: Boolean = true,
 ) : ClickableSpan() {
     override fun onClick(widget: View) = open(uri)
 
     override fun updateDrawState(ds: TextPaint) {
         ds.color = color
-        ds.isUnderlineText = true
+        ds.isUnderlineText = underline
     }
 }
 
@@ -114,6 +121,7 @@ private class LinkSpan(
  * 굵게/기울임, 취소선, 코드(서체·크기·색·칩 마커), 링크, 수식 attachment, 페이드 alpha.
  */
 internal class InlineSpanBuilder(
+    context: Context,
     theme: RichMarkdownTheme,
     isDark: Boolean,
     codePx: Float,
@@ -124,6 +132,7 @@ internal class InlineSpanBuilder(
     private val linkColor = theme.linkColor.resolve(isDark)
     private val inlineCodeForeground = theme.inlineCodeForeground.resolve(isDark)
     private val codeSizePx = codePx.roundToInt()
+    private val linkBadge = theme.linkBadge?.let { ResolvedLinkBadge(it, context, isDark) }
 
     fun build(plan: StreamingDisplay.Plan, images: Map<MathSegment, RenderedMath>): SpannableStringBuilder {
         val out = SpannableStringBuilder()
@@ -168,9 +177,18 @@ internal class InlineSpanBuilder(
             }
 
             is InlineContent.Link -> {
-                out.append(content.text)
-                out.styleText(start, run)
-                out.span(start, LinkSpan(Uri.parse(content.destination.toString()), linkColor, openLink))
+                val uri = Uri.parse(content.destination.toString())
+                if (linkBadge != null && linkBadge.badge.matches(uri)) {
+                    out.append(linkBadge.badge.paddedLabel(content.text))
+                    out.span(start, TypefaceStyleSpan(linkBadge.typeface, Typeface.NORMAL))
+                    out.span(start, AbsoluteSizeSpan(linkBadge.sizePx))
+                    out.span(start, LinkSpan(uri, linkBadge.foreground, openLink, underline = false))
+                    out.span(start, LinkBadgeSpan(linkBadge.background, linkBadge.metrics))
+                } else {
+                    out.append(content.text)
+                    out.styleText(start, run)
+                    out.span(start, LinkSpan(uri, linkColor, openLink))
+                }
             }
 
             InlineContent.HardBreak -> out.append("\n")
@@ -195,4 +213,15 @@ internal class InlineSpanBuilder(
     private fun SpannableStringBuilder.span(start: Int, what: Any) {
         if (length > start) setSpan(what, start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
+}
+
+private class ResolvedLinkBadge(val badge: RichMarkdownLinkBadge, context: Context, isDark: Boolean) {
+    val typeface = badge.font.resolveTypeface()
+    val sizePx = badge.font.textSizePx(context).roundToInt()
+    val foreground = badge.foreground.resolve(isDark)
+    val background = badge.background.resolve(isDark)
+    val metrics: Paint.FontMetrics = Paint().apply {
+        typeface = this@ResolvedLinkBadge.typeface
+        textSize = sizePx.toFloat()
+    }.fontMetrics
 }

@@ -131,7 +131,7 @@ internal class BlockViewBuilder(
     private val bodyTypeface: Typeface = theme.bodyFont.resolveTypeface()
     private val codePx: Float = theme.codeFont.textSizePx(context)
     private val codeTypeface: Typeface = theme.codeFont.resolveTypeface()
-    private val spans = InlineSpanBuilder(theme, isDark, codePx, codeTypeface, openLink)
+    private val spans = InlineSpanBuilder(context, theme, isDark, codePx, codeTypeface, openLink)
 
     private fun dp(value: Float): Int = (value * density).roundToInt()
 

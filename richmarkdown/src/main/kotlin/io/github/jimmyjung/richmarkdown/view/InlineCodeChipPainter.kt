@@ -5,6 +5,7 @@ package io.github.jimmyjung.richmarkdown.view
 
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.text.Spanned
 import android.widget.TextView
@@ -35,6 +36,7 @@ class InlineCodeChipPainter(density: Float) {
     private val horizontalOutset = 2f * density
 
     private val chipRect = RectF()
+    private val badgeSelection = Path()
 
     /**
      * 칩을 전부 깐다. `onDraw`에서 `super.onDraw` **전에** 불러 글자가 항상 칩 위에 오게 한다. 줄마다 rect 하나.
@@ -86,6 +88,37 @@ class InlineCodeChipPainter(density: Float) {
                 val radius = min(cornerRadius, min(chipRect.width(), chipRect.height()) / 2f)
                 canvas.drawRoundRect(chipRect, radius, radius, fillPaint)
                 canvas.drawRoundRect(chipRect, radius, radius, borderPaint)
+            }
+        }
+        canvas.restoreToCount(save)
+    }
+
+    internal fun drawLinkBadges(canvas: Canvas, textView: TextView) {
+        val spanned = textView.text as? Spanned ?: return
+        val layout = textView.layout ?: return
+        val badges = spanned.getSpans(0, spanned.length, LinkBadgeSpan::class.java)
+        if (badges.isEmpty()) return
+
+        val save = canvas.save()
+        canvas.translate(textView.totalPaddingLeft.toFloat(), textView.totalPaddingTop.toFloat())
+        for (badge in badges) {
+            fillPaint.color = badge.background
+            val start = spanned.getSpanStart(badge)
+            val end = spanned.getSpanEnd(badge)
+            for (line in layout.getLineForOffset(start)..layout.getLineForOffset(end - 1)) {
+                val segmentStart = max(start, layout.getLineStart(line))
+                val segmentEnd = min(end, layout.getLineEnd(line))
+                layout.getSelectionPath(segmentStart, segmentEnd, badgeSelection)
+                badgeSelection.computeBounds(chipRect, true)
+                // 줄바꿈을 포함한 선택 영역은 텍스트보다 넓을 수 있다.
+                chipRect.left = max(chipRect.left, layout.getLineLeft(line))
+                chipRect.right = min(chipRect.right, layout.getLineRight(line))
+                val baseline = layout.getLineBaseline(line)
+                chipRect.top = baseline + badge.metrics.ascent
+                chipRect.bottom = baseline + badge.metrics.descent
+                if (chipRect.width() <= 0f) continue
+                val radius = chipRect.height() / 2f
+                canvas.drawRoundRect(chipRect, radius, radius, fillPaint)
             }
         }
         canvas.restoreToCount(save)
