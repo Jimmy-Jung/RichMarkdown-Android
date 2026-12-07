@@ -9,6 +9,17 @@ semver다. `0.x`에서는 minor 버전에서도 공개 API가 바뀔 수 있다.
 
 - Maven Central 실제 발행(사용자 승인), commonmark-java upstream PR(D3a ③).
 
+## [0.4.3] - 2026-12-07
+
+### 추가
+
+- Compose에 `RichMarkdown(markdown, revisionId = …, onDisplay = …)`를 추가했다. 같은 응답의 최종본을 파싱하는 동안 직전 서식을 유지한다. 재시도에 새 ID를 주면 이전 응답을 즉시 숨긴다.
+- `onDisplay`는 현재 본문의 파싱 결과가 Compose에 반영되면 호출된다. 수식 이미지와 다이어그램은 이후에도 준비될 수 있다.
+
+### 호환성
+
+- 저수준 `RichMarkdownRenderModel.Request` 또는 `ParseIdentity`를 생성하거나 복사하는 사전 컴파일 모듈은 재컴파일이 필요하다. `Request.of`로 생성하는 경우도 포함한다.
+
 ## [0.4.2] - 2026-12-04
 
 ### 추가
@@ -193,7 +204,8 @@ semver다. `0.x`에서는 minor 버전에서도 공개 API가 바뀔 수 있다.
   parse 전에는 4 KiB 원문과 1–1024 px 폰트만 검사하고, parse 후 실제 layout 크기로
   각 변 8192 px·4,194,304 pixel을 raster·벡터 공통 경계에서 제한한다.
 
-[Unreleased]: https://github.com/Jimmy-Jung/RichMarkdown-Android/compare/0.4.2...HEAD
+[Unreleased]: https://github.com/Jimmy-Jung/RichMarkdown-Android/compare/0.4.3...HEAD
+[0.4.3]: https://github.com/Jimmy-Jung/RichMarkdown-Android/releases/tag/0.4.3
 [0.4.2]: https://github.com/Jimmy-Jung/RichMarkdown-Android/releases/tag/0.4.2
 [0.4.1]: https://github.com/Jimmy-Jung/RichMarkdown-Android/releases/tag/0.4.1
 [0.4.0]: https://github.com/Jimmy-Jung/RichMarkdown-Android/releases/tag/0.4.0
