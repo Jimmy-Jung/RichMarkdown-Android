@@ -24,6 +24,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -36,25 +37,28 @@ class RenderModelLogicTest {
         markdown: String,
         dollarMath: LatexDollarMathOptions = LatexDollarMathOptions.None,
         wasTruncated: Boolean = false,
-    ) = RichMarkdownRenderModel.ParseIdentity(markdown, dollarMath, wasTruncated)
+        revisionId: UUID? = null,
+    ) = RichMarkdownRenderModel.ParseIdentity(markdown, dollarMath, wasTruncated, revisionId)
 
     private fun request(
         markdown: String = "x",
         fontSizePx: Float = 34f,
         colorArgb: Int = 0xFF000000.toInt(),
         rastersDisplayMath: Boolean = true,
+        revisionId: UUID? = null,
     ) = RichMarkdownRenderModel.Request(
         boundedInput = InputLimits.BoundedInput(markdown, wasTruncated = false),
         dollarMath = LatexDollarMathOptions.None,
         fontSizePx = fontSizePx,
         colorArgb = colorArgb,
         rastersDisplayMath = rastersDisplayMath,
+        revisionId = revisionId,
     )
 
     private fun key(latex: String, fontSizePx: Float) =
         MathRenderKey(latex, fontSizePx, 0xFF000000.toInt(), isDisplay = false)
 
-    // MARK: - ParseIdentity.isStreamingPrefix
+    // MARK: - ParseIdentity
 
     @Test
     fun streamingPrefix_sameSettingsAndExtendedMarkdown() {
@@ -68,6 +72,27 @@ class RenderModelLogicTest {
         assertFalse(identity("a").isStreamingPrefix(identity("ab", dollarMath = LatexDollarMathOptions.Single)))
         assertFalse(identity("a", wasTruncated = true).isStreamingPrefix(identity("ab")))
         assertFalse(identity("a").isStreamingPrefix(identity("ab", wasTruncated = true)))
+    }
+
+    @Test
+    fun canDisplayWhilePreparing_requiresCompatibleRevisionAndParsingOptions() {
+        val revisionId = UUID.randomUUID()
+        val draft = identity("초안", revisionId = revisionId)
+        val rewritten = identity("수정본", revisionId = revisionId)
+        val truncated = draft.copy(wasTruncated = true)
+
+        assertTrue(draft.canDisplayWhilePreparing(rewritten))
+        assertFalse(draft.isStreamingPrefix(rewritten))
+        assertFalse(draft.canDisplayWhilePreparing(draft.copy(revisionId = UUID.randomUUID())))
+        assertFalse(draft.isStreamingPrefix(identity("초안 추가", revisionId = UUID.randomUUID())))
+        assertFalse(draft.canDisplayWhilePreparing(identity("초안 추가")))
+        assertFalse(draft.canDisplayWhilePreparing(rewritten.copy(dollarMath = LatexDollarMathOptions.Single)))
+        assertFalse(draft.canDisplayWhilePreparing(truncated))
+        assertFalse(truncated.canDisplayWhilePreparing(rewritten))
+        assertTrue(truncated.canDisplayWhilePreparing(truncated.copy()))
+
+        assertTrue(identity("초안").canDisplayWhilePreparing(identity("초안 추가")))
+        assertFalse(identity("초안").canDisplayWhilePreparing(identity("수정본")))
     }
 
     // MARK: - Request
@@ -84,10 +109,13 @@ class RenderModelLogicTest {
     @Test
     fun requestOf_appliesInputLimits() {
         val oversized = "a".repeat(InputLimits.MAX_INPUT_UTF8_BYTES + 1)
-        val request = RichMarkdownRenderModel.Request.of(oversized, LatexDollarMathOptions.None, 34f, 0)
+        val revisionId = UUID.randomUUID()
+        val request = RichMarkdownRenderModel.Request.of(
+            oversized, LatexDollarMathOptions.None, 34f, 0, revisionId = revisionId,
+        )
         assertTrue(request.wasTruncated)
         assertTrue(request.markdown.endsWith(InputLimits.TRUNCATION_MARKER))
-        assertEquals(request.parseIdentity, RichMarkdownRenderModel.ParseIdentity(request.markdown, LatexDollarMathOptions.None, true))
+        assertEquals(identity(request.markdown, wasTruncated = true, revisionId = revisionId), request.parseIdentity)
     }
 
     // MARK: - ParseCache
@@ -221,6 +249,54 @@ class RenderModelLogicTest {
             model.awaitIdle()
             assertEquals("parse 게시 1회", 1, published.size)
             assertEquals(identity("# 제목\n\n본문"), published.single().parseIdentity)
+        }
+    }
+
+    @Test
+    fun revisionRewrite_keepsThePreviousDocumentUntilTheNewParseIsPublished() = runTest {
+        withModel { model, published ->
+            val draft = request("# 제목\n\n첫 문단", revisionId = UUID.randomUUID())
+            model.submit(draft)
+            model.awaitIdle()
+            val shown = model.state.value
+            assertEquals(draft.parseIdentity, shown.parseIdentity)
+
+            val revisedMarkdown = "# 제목\n\n첫 [출처](https://example.com) 문단"
+            val revised = request(revisedMarkdown, revisionId = draft.revisionId)
+            published.clear()
+            model.submit(revised)
+            assertSame(shown, model.state.value)
+            assertTrue(published.isEmpty())
+
+            model.awaitIdle()
+            val result = published.single()
+            assertEquals(revised.parseIdentity, result.parseIdentity)
+            val expected = RichMarkdownParser.parse(revised.boundedInput, revised.dollarMath.toCore())
+            assertEquals(expected, result.document)
+            assertSame(shown.document!!.blocks.first(), result.document!!.blocks.first())
+            val cacheKey = ParseCache.key(revised.markdown, revised.dollarMath, revised.wasTruncated)
+            assertEquals(expected, ParseCache.document(cacheKey))
+        }
+    }
+
+    @Test
+    fun newRevision_clearsThePreviousDocumentForIdenticalAndExtendedMarkdown() = runTest {
+        withModel { model, _ ->
+            val draft = request("# 첫 답변", revisionId = UUID.randomUUID())
+            model.submit(draft)
+            model.awaitIdle()
+
+            val identical = request(draft.markdown, revisionId = UUID.randomUUID())
+            val extended = request("${identical.markdown}\n\n새 시도", revisionId = UUID.randomUUID())
+            for (retry in listOf(identical, extended)) {
+                model.submit(retry)
+                assertNull(model.state.value.document)
+                assertNull(model.state.value.parseIdentity)
+                assertEquals(retry.markdown, model.state.value.fallbackMarkdown)
+
+                model.awaitIdle()
+                assertEquals(retry.parseIdentity, model.state.value.parseIdentity)
+            }
         }
     }
 

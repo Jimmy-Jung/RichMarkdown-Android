@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -32,20 +33,29 @@ import java.util.concurrent.atomic.AtomicBoolean
 class RichMarkdownRenderModel(scope: CoroutineScope) {
 
     /**
-     * Markdown parsing 결과를 결정하는 canonical 입력 식별자다.
+     * canonical 파싱 입력과 표시할 문서의 revision을 식별한다.
      * 수식 raster 설정은 포함하지 않으므로 테마/색/scale 변경 때 문서를 유지할 수 있다.
      */
     data class ParseIdentity(
         val markdown: String,
         val dollarMath: LatexDollarMathOptions,
         val wasTruncated: Boolean,
+        val revisionId: UUID? = null,
     ) {
+        /** 다음 파싱이 끝나기 전까지 이 문서를 표시할 수 있는가. */
+        fun canDisplayWhilePreparing(next: ParseIdentity): Boolean {
+            if (this == next) return true
+            if (revisionId == null) return isStreamingPrefix(next)
+            return revisionId == next.revisionId && dollarMath == next.dollarMath &&
+                !wasTruncated && !next.wasTruncated
+        }
+
         /**
-         * [of]가 이 identity의 **스트리밍 append**(같은 파싱 설정, markdown 확장)인가.
+         * 같은 문서·파싱 설정에서 이 입력이 [of]의 Markdown prefix인가.
          * 잘린 입력은 표시 상한에서 prefix 관계가 깨지므로 제외한다.
          */
         fun isStreamingPrefix(of: ParseIdentity): Boolean =
-            dollarMath == of.dollarMath &&
+            revisionId == of.revisionId && dollarMath == of.dollarMath &&
                 !wasTruncated && !of.wasTruncated &&
                 of.markdown.startsWith(markdown)
     }
@@ -61,14 +71,15 @@ class RichMarkdownRenderModel(scope: CoroutineScope) {
          * 보낸다 — 아무도 읽지 않는 raster를 만들지 않는다. 인라인 수식 raster에는 영향이 없다.
          */
         val rastersDisplayMath: Boolean = true,
+        val revisionId: UUID? = null,
     ) {
         val markdown: String get() = boundedInput.text
         val wasTruncated: Boolean get() = boundedInput.wasTruncated
-        val parseIdentity: ParseIdentity get() = ParseIdentity(markdown, dollarMath, wasTruncated)
+        val parseIdentity: ParseIdentity get() = ParseIdentity(markdown, dollarMath, wasTruncated, revisionId)
 
         /**
          * markdown/파싱 조건을 제외한 raster 설정(크기·색)이 같은가.
-         * 스트리밍 append로 문서가 stale인 동안 이전 이미지를 계속 써도 되는지 판정한다 —
+         * 다음 파싱을 기다리는 동안 이전 이미지를 계속 써도 되는지 판정한다 —
          * 수식 raster key는 latex source 기준이라 문서 안 위치와 무관하다.
          */
         fun matchesRasterConfiguration(other: Request): Boolean =
@@ -84,19 +95,21 @@ class RichMarkdownRenderModel(scope: CoroutineScope) {
                 fontSizePx: Float,
                 @ColorInt colorArgb: Int,
                 rastersDisplayMath: Boolean = true,
+                revisionId: UUID? = null,
             ): Request = Request(
                 boundedInput = InputLimits.bound(markdown),
                 dollarMath = dollarMath,
                 fontSizePx = fontSizePx,
                 colorArgb = colorArgb,
                 rastersDisplayMath = rastersDisplayMath,
+                revisionId = revisionId,
             )
         }
     }
 
     data class State(
         val document: ParsedDocument?,
-        /** [document]가 어느 parsing 입력에서 만들어졌는지. UI는 현재 Request의 parseIdentity와 같을 때만 표시한다. */
+        /** [document]를 생성한 입력이다. revision 파싱에 실패하면 실패한 입력의 식별자를 기록한다. */
         val parseIdentity: ParseIdentity?,
         val mathImages: Map<MathSegment, RenderedMath>,
         /** [mathImages]가 어느 전체 render request(크기/색 포함)로 만들어졌는지. UI는 현재 Request와 같을 때만 쓴다. */
@@ -104,7 +117,7 @@ class RichMarkdownRenderModel(scope: CoroutineScope) {
         /**
          * 아직 파싱되지 않은 최신 요청을 표시할 안전한 원문. 과대 입력은 [InputLimits]의 표시
          * 상한으로 잘려 있어 fallback에도 원본 전체 문자열이 전달되지 않는다.
-         * [document]가 null이 될 때만 갱신한다 — 스트리밍 append 동안에는 이전 값이 남는다.
+         * [document]를 유지하는 동안에는 이전 값이 남는다.
          */
         val fallbackMarkdown: String,
     )
@@ -141,28 +154,21 @@ class RichMarkdownRenderModel(scope: CoroutineScope) {
         // 직접 생성한 Request도 fallback·cache·worker에 보관하기 전에 같은 상한을 적용한다.
         val canonical = request.copy(boundedInput = InputLimits.bound(request.boundedInput))
         if (canonical == lastRequest) return
-        val previous = lastRequest
-        val parseIdentityChanged = canonical.parseIdentity != previous?.parseIdentity
-        val isStreamingAppend = parseIdentityChanged &&
-            _state.value.parseIdentity?.isStreamingPrefix(canonical.parseIdentity) == true
+        val current = _state.value
+        val displayedIdentity = current.parseIdentity.takeIf { current.document != null }
+        val nextIdentity = canonical.parseIdentity
+        val parseIdentityChanged = nextIdentity != lastRequest?.parseIdentity
+        val isStreamingAppend = parseIdentityChanged && displayedIdentity != null &&
+            displayedIdentity != nextIdentity && displayedIdentity.isStreamingPrefix(nextIdentity)
         lastRequest = canonical
         generation += 1
 
-        // Markdown/dollar parsing 조건이 바뀌면 cache 결과가 게시되기 전에는 이전 문서를
-        // 보이면 안 된다 — 셀 재사용에서 다른 메시지의 문서가 한 프레임 되살아난다.
-        //
-        // 예외는 **스트리밍 append**다: 표시 중인 문서가 새 markdown의 prefix면 새 parse가
-        // 게시될 때까지 이전 렌더(문서 + 이미지)를 유지한다. 매 갱신 원문 fallback으로
-        // 되돌리면 화면 전체가 원문 ↔ 렌더를 오가며 출렁인다(iOS 데모 실측).
-        // 이때 상태를 아예 게시하지 않는다 — 문서가 있는 동안 fallback은 아무도 읽지 않는데,
-        // fallback만 바꾼 게시도 tick마다 재구성·rebuild를 한 번 더 일으킨다.
-        val current = _state.value
-        _state.value = when {
-            parseIdentityChanged && !isStreamingAppend ->
-                State(null, null, emptyMap(), null, canonical.markdown)
-            parseIdentityChanged -> current
-            // 수식 설정만 바뀐 경우: parsed document는 유지하고 이미지만 무효화한다.
-            else -> current.copy(mathImages = emptyMap(), imageRequest = null)
+        // 스트리밍 append와 같은 ID의 수정은 파싱 결과가 도착할 때까지 이전 문서와 이미지를
+        // 그대로 표시한다. 이 사이에 fallback만 바뀌어 재구성되는 일을 피한다.
+        if (!parseIdentityChanged) {
+            _state.value = current.copy(mathImages = emptyMap(), imageRequest = null)
+        } else if (!isStreamingAppend && displayedIdentity?.canDisplayWhilePreparing(nextIdentity) != true) {
+            _state.value = State(null, null, emptyMap(), null, canonical.markdown)
         }
 
         // 캐시가 전부 있어도 여기서 동기로 게시하지 않는다(iOS 실측). 동기 게시는 셀이
@@ -195,7 +201,17 @@ class RichMarkdownRenderModel(scope: CoroutineScope) {
 
         val cacheKey = ParseCache.key(request.markdown, request.dollarMath, request.wasTruncated)
         val newDocument = ParseCache.document(cacheKey) ?: run {
-            val fresh = parseOrNull(request) ?: return@withContext
+            val fresh = parseOrNull(request)
+            if (fresh == null) {
+                if (request.revisionId != null) {
+                    onMain {
+                        if (isCurrent(job.generation)) {
+                            _state.value = State(null, request.parseIdentity, emptyMap(), null, request.markdown)
+                        }
+                    }
+                }
+                return@withContext
+            }
             // 스트리밍 append는 저장하지 않는다. 스트림의 첫 제출(교체)만 캐시에 남긴다.
             // 확인과 삽입을 같은 main turn에서 해 그 사이 새 요청이 끼어들지 않게 한다.
             if (!job.isStreamingAppend) {
@@ -206,7 +222,7 @@ class RichMarkdownRenderModel(scope: CoroutineScope) {
 
         if (!isCurrent(job.generation)) return@withContext
 
-        // 표시 중인 문서(스트리밍 prefix·같은 parse identity)와 같은 블록은 이전 인스턴스를 쓴다. 블록 컴포저블의
+        // 표시 중인 문서와 같은 블록은 이전 인스턴스를 쓴다. 블록 컴포저블의
         // 참조 비교(strong skipping)·View 재사용 비교·StateFlow 동등 비교가 바뀌지 않은 블록에서 바로 끝난다.
         // 문서가 비워진 교체(셀 재사용)는 공유할 이전 문서가 없다. 같은 값만 바꿔 끼우므로 읽는 시점이 늦어도 안전하다.
         val parsed = _state.value.document?.let { sharingUnchangedBlocks(newDocument, it) } ?: newDocument

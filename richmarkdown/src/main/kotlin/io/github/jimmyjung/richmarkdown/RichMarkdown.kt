@@ -14,6 +14,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -24,6 +25,7 @@ import io.github.jimmyjung.richmarkdown.compose.ResolvedTheme
 import io.github.jimmyjung.richmarkdown.compose.StreamingTailContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 /**
  * Markdown + LaTeX 렌더 컴포저블. iOS `RichMarkdownView` (계약 §5).
@@ -54,6 +56,54 @@ fun RichMarkdown(
     onOpenLink: ((Uri) -> Unit)? = null,
     presentingBlocks: (@Composable (info: RichMarkdownBlockInfo, block: @Composable () -> Unit) -> Unit)? = null,
 ) {
+    RichMarkdownContent(
+        markdown, modifier, dollarMath, theme, streaming, codeBlocks, isDarkTheme, onOpenLink,
+        presentingBlocks, revisionId = null, onDisplay = null,
+    )
+}
+
+/**
+ * 같은 응답의 수정본을 파싱하는 동안 직전 서식을 유지한다.
+ *
+ * @param revisionId 같은 응답의 초안과 최종본에 같은 ID를 넘긴다. 다른 응답이나 재시도에는 새 ID를 넘긴다.
+ *   표시할 이전 문서가 없으면 파싱을 기다리는 동안 본문을 비워 둔다.
+ * @param onDisplay 현재 본문의 파싱 결과가 Compose에 반영될 때 메인 스레드에서 호출한다.
+ *   수식 이미지와 다이어그램은 이후에 준비될 수 있다.
+ */
+@Composable
+fun RichMarkdown(
+    markdown: String,
+    revisionId: UUID,
+    modifier: Modifier = Modifier,
+    dollarMath: LatexDollarMathOptions = LatexDollarMathOptions.None,
+    theme: RichMarkdownTheme = RichMarkdownTheme.Default,
+    streaming: RichMarkdownStreamingOptions? = null,
+    codeBlocks: RichMarkdownCodeBlockOptions = RichMarkdownCodeBlockOptions.None,
+    isDarkTheme: Boolean = isSystemInDarkTheme(),
+    onOpenLink: ((Uri) -> Unit)? = null,
+    onDisplay: (() -> Unit)? = null,
+    presentingBlocks: (@Composable (info: RichMarkdownBlockInfo, block: @Composable () -> Unit) -> Unit)? = null,
+) {
+    RichMarkdownContent(
+        markdown, modifier, dollarMath, theme, streaming, codeBlocks, isDarkTheme, onOpenLink,
+        presentingBlocks, revisionId, onDisplay,
+    )
+}
+
+@Composable
+private fun RichMarkdownContent(
+    markdown: String,
+    modifier: Modifier,
+    dollarMath: LatexDollarMathOptions,
+    theme: RichMarkdownTheme,
+    streaming: RichMarkdownStreamingOptions?,
+    codeBlocks: RichMarkdownCodeBlockOptions,
+    isDarkTheme: Boolean,
+    onOpenLink: ((Uri) -> Unit)?,
+    presentingBlocks: (@Composable (info: RichMarkdownBlockInfo, block: @Composable () -> Unit) -> Unit)?,
+    revisionId: UUID?,
+    onDisplay: (() -> Unit)?,
+) {
     val context = LocalContext.current
     // 멱등·아무 스레드 (계약 §1). 첫 프레임을 폰트 로드(~9ms)로 막지 않도록 Default에서 한 번 부른다.
     LaunchedEffect(Unit) {
@@ -68,7 +118,7 @@ fun RichMarkdown(
     val colorArgb = theme.textColor.resolve(isDarkTheme)
     // 요청을 한 번만 canonicalize한다 (InputLimits.bound). body와 submit이 같은 값을 써야
     // 대형 원문의 bounded fallback에서 이전 문서가 한 프레임 되살아나지 않는다.
-    val request = remember(markdown, dollarMath, fontSizePx, colorArgb) {
+    val request = remember(markdown, dollarMath, fontSizePx, colorArgb, revisionId) {
         RichMarkdownRenderModel.Request.of(
             markdown = markdown,
             dollarMath = dollarMath,
@@ -76,17 +126,22 @@ fun RichMarkdown(
             colorArgb = colorArgb,
             // 블록 수식은 벡터 레이아웃으로 그리므로 display raster는 만들지 않는다.
             rastersDisplayMath = false,
+            revisionId = revisionId,
         )
     }
     LaunchedEffect(request) { model.submit(request) }
     val state by model.state.collectAsState()
     val styles = remember(theme, isDarkTheme) { ResolvedTheme(theme, isDarkTheme) }
 
-    // 모델 문서가 현재 요청과 같은 parse identity거나 그 스트리밍 prefix면 표시한다 (iOS `content(for:)`).
+    val requestedIdentity = request.parseIdentity
     val document = state.document
     val identity = state.parseIdentity
-    val showsDocument = document != null && identity != null &&
-        (identity == request.parseIdentity || identity.isStreamingPrefix(request.parseIdentity))
+    val showsDocument = document != null && identity != null && identity.canDisplayWhilePreparing(requestedIdentity)
+    val displayedRevision = requestedIdentity.takeIf { showsDocument && identity == it && onDisplay != null }
+    val currentOnDisplay by rememberUpdatedState(onDisplay)
+    LaunchedEffect(displayedRevision) {
+        if (displayedRevision != null) currentOnDisplay?.invoke()
+    }
 
     SelectionContainer(modifier) {
         if (showsDocument) {
@@ -104,7 +159,7 @@ fun RichMarkdown(
             }
             val tail = remember(streaming, dollarMath) { streaming?.let { StreamingTailContext(it, dollarMath.toCore()) } }
             DocumentBlocks(document, identity.markdown, ctx, tail, presentingBlocks, Modifier.fillMaxWidth())
-        } else {
+        } else if (revisionId == null || identity == requestedIdentity) {
             // Request가 입력을 제한해 보관하므로 raw markdown을 UI에 직접 전달하지 않는다.
             BasicText(request.markdown, Modifier.fillMaxWidth(), style = styles.body)
         }
